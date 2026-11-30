@@ -72,6 +72,24 @@ void main() {
     expect(installs, 0);
     expect(container.read(updateProvider).installing, false);
   });
+  test('una candidata no consulta ni instala releases de producción', () async {
+    final candidate = ProviderContainer(
+      overrides: [
+        isTestBuildProvider.overrideWithValue(true),
+        releaseUpdaterProvider.overrideWithValue(updater),
+      ],
+    );
+    addTearDown(candidate.dispose);
+    await candidate
+        .read(updateProvider.notifier)
+        .check(screenIdle: () => true, manual: true);
+    expect(updater.checks, 0);
+    expect(installs, 0);
+    expect(
+      candidate.read(updateProvider).message,
+      contains('Compilación de pruebas'),
+    );
+  });
   test('an unresolved payment blocks installation', () async {
     await audit.begin(transactionId: 'pending', orderNumber: 1, amount: 500);
     await container.read(updateProvider.notifier).check(screenIdle: () => true);

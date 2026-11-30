@@ -27,6 +27,7 @@ final updateProvider = StateNotifierProvider<UpdateController, UpdateState>(
 final releaseUpdaterProvider = Provider<ReleaseUpdater>(
   (ref) => ReleaseUpdater(),
 );
+final isTestBuildProvider = Provider<bool>((ref) => AppRelease.isTestBuild);
 final updatePlatformProvider = Provider<String?>(
   (ref) => Platform.isAndroid
       ? 'android'
@@ -52,6 +53,14 @@ class UpdateController extends StateNotifier<UpdateState> {
     required bool Function() screenIdle,
     bool manual = false,
   }) async {
+    if (ref.read(isTestBuildProvider)) {
+      state = const UpdateState(
+        message:
+            'Compilación de pruebas: actualizaciones suspendidas. '
+            'La versión estable se instalará después de validar el POS.',
+      );
+      return;
+    }
     final platform = ref.read(updatePlatformProvider);
     if (state.busy || platform == null) return;
     if (!ref.read(deviceConfigProvider).isActivated) return;

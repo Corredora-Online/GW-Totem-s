@@ -3,7 +3,9 @@ import 'package:uuid/uuid.dart';
 
 import '../../data/local/payment_audit_repository.dart';
 import '../../domain/models/cart_item.dart';
+import '../../domain/models/bci_transaction.dart';
 import '../../domain/models/order.dart';
+import '../../services/payment/payment_gateway.dart';
 import '../app_providers.dart';
 import '../cart/cart_controller.dart';
 import '../device_config_controller.dart';
@@ -37,6 +39,8 @@ class CheckoutController extends StateNotifier<CheckoutState> {
   int? _orderNumber;
   String? _auditEntryId;
   bool _starting = false;
+  PaymentGateway? _activeGateway;
+  String? _activeProvider;
 
   Future<void> start() async {
     if (_starting) return;
@@ -69,10 +73,15 @@ class CheckoutController extends StateNotifier<CheckoutState> {
         );
         return;
       }
+      final gateway = ref.read(paymentGatewayProvider);
+      final provider = ref.read(deviceConfigProvider).paymentProvider;
+      _activeGateway = gateway;
+      _activeProvider = provider;
       final audit = await _beginAudit(
         transactionId: uuid,
         orderNumber: orderNumber,
         amount: amount,
+        provider: provider,
       );
       if (audit == null) return;
       if (!audit.allowed || audit.entryId == null) {
@@ -85,9 +94,11 @@ class CheckoutController extends StateNotifier<CheckoutState> {
       _auditEntryId = audit.entryId;
       state = const CheckoutState(stage: CheckoutStage.waitingForCard);
       state = const CheckoutState(stage: CheckoutStage.processing);
-      final result = await ref
-          .read(paymentGatewayProvider)
-          .pay(amount: amount, transactionId: uuid, ticketNumber: orderNumber);
+      final result = await gateway.pay(
+        amount: amount,
+        transactionId: uuid,
+        ticketNumber: orderNumber,
+      );
       try {
         await ref
             .read(paymentAuditRepositoryProvider)
@@ -116,6 +127,7 @@ class CheckoutController extends StateNotifier<CheckoutState> {
         items: items,
         paymentReference: result.authorizationCode,
         getnetTransaction: result.getnetTransaction,
+        bciTransaction: result.bciTransaction,
       );
     } finally {
       _starting = false;
@@ -128,6 +140,7 @@ class CheckoutController extends StateNotifier<CheckoutState> {
     required List<CartItem> items,
     required String paymentReference,
     GetnetTransactionData? getnetTransaction,
+    BciTransactionData? bciTransaction,
   }) async {
     final order = Order(
       uuid: uuid,
@@ -140,6 +153,7 @@ class CheckoutController extends StateNotifier<CheckoutState> {
       createdAt: DateTime.now(),
       paymentReference: paymentReference,
       getnetTransaction: getnetTransaction,
+      bciTransaction: bciTransaction,
       status: SaleStatus.paymentApproved,
     );
     await ref.read(orderRepositoryProvider).save(order);
@@ -150,6 +164,7 @@ class CheckoutController extends StateNotifier<CheckoutState> {
     required String transactionId,
     required int orderNumber,
     required int amount,
+    required String provider,
   }) async {
     try {
       return await ref
@@ -158,6 +173,11 @@ class CheckoutController extends StateNotifier<CheckoutState> {
             transactionId: transactionId,
             orderNumber: orderNumber,
             amount: amount,
+            provider: switch (provider) {
+              'bci_wired' => 'bci',
+              'simulator' => 'simulator',
+              _ => 'getnet',
+            },
           );
     } catch (_) {
       state = const CheckoutState(
@@ -169,6 +189,9 @@ class CheckoutController extends StateNotifier<CheckoutState> {
   }
 
   Future<bool> cancelPayment() async {
+    if (_activeProvider == 'bci_wired') {
+      return false;
+    }
     if (state.stage != CheckoutStage.processing &&
         state.stage != CheckoutStage.waitingForCard) {
       return false;
@@ -185,7 +208,9 @@ class CheckoutController extends StateNotifier<CheckoutState> {
         // quedó registrado antes de enviar el cobro al POS.
       }
     }
-    final result = await ref.read(paymentGatewayProvider).cancelActivePayment();
+    final PaymentGateway gateway =
+        _activeGateway ?? ref.read<PaymentGateway>(paymentGatewayProvider);
+    final result = await gateway.cancelActivePayment();
     if (!result.accepted && state.stage == CheckoutStage.cancelling) {
       state = CheckoutState(
         stage: CheckoutStage.processing,
@@ -200,6 +225,8 @@ class CheckoutController extends StateNotifier<CheckoutState> {
     _orderNumber = null;
     _auditEntryId = null;
     _starting = false;
+    _activeGateway = null;
+    _activeProvider = null;
     state = const CheckoutState();
   }
 }

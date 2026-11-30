@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 class AppRelease {
+  static const isTestBuild = bool.fromEnvironment('POS_TEST_BUILD');
   static const version = String.fromEnvironment(
     'APP_VERSION',
     defaultValue: '1.0.0',
@@ -186,7 +187,9 @@ class ReleaseUpdater {
         );
         if (status != 200) throw HttpException('Descarga: HTTP $status');
         if (!await verified(partial, artifact)) {
-          throw const FormatException('La descarga no pasó la verificación SHA-256');
+          throw const FormatException(
+            'La descarga no pasó la verificación SHA-256',
+          );
         }
         return await partial.rename(file.path);
       } finally {

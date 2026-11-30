@@ -16,6 +16,7 @@ import '../../state/app_providers.dart';
 import '../../state/device_config_controller.dart';
 import '../../state/session/session_reset.dart';
 import 'update_settings.dart';
+import 'bci_pos_settings.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -45,6 +46,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   late final TextEditingController _windowsGetnetPort;
   late final TextEditingController _windowsPrinterName;
   late String _paymentProvider;
+  late final TextEditingController _bciMerchantId;
+  late final TextEditingController _bciPort;
+  late String _bciSaleType;
+  late bool _bciPrintOnPos;
   late final TextEditingController _newPin;
   late final TextEditingController _confirmPin;
 
@@ -102,9 +107,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _windowsPrinterName = TextEditingController(
       text: config.windowsPrinterName,
     );
-    _paymentProvider = config.paymentProvider == 'simulator'
-        ? 'simulator'
+    _paymentProvider =
+        const {
+          'getnet_usb',
+          'bci_wired',
+          'simulator',
+        }.contains(config.paymentProvider)
+        ? config.paymentProvider
         : 'getnet_usb';
+    _bciMerchantId = TextEditingController(text: config.bciMerchantId);
+    _bciPort = TextEditingController(text: config.bciPort);
+    _bciSaleType = config.bciSaleType;
+    _bciPrintOnPos = config.bciPrintOnPos;
     _newPin = TextEditingController();
     _confirmPin = TextEditingController();
     _operatingMode = config.operatingMode;
@@ -147,6 +161,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _catalogVersion,
       _windowsGetnetPort,
       _windowsPrinterName,
+      _bciMerchantId,
+      _bciPort,
       _newPin,
       _confirmPin,
     ]) {
@@ -257,6 +273,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           : AdminPin.hash(newPin),
       catalogVersion: _catalogVersion.text.trim(),
       paymentProvider: _paymentProvider,
+      bciMerchantId: _bciMerchantId.text.trim(),
+      bciPort: _bciPort.text.trim(),
+      bciSaleType: _bciSaleType,
+      bciPrintOnPos: _bciPrintOnPos,
       windowsGetnetPort: _windowsGetnetPort.text.trim().toUpperCase(),
       windowsPrinterName: _windowsPrinterName.text.trim(),
       paymentTerminalSide: _paymentTerminalSide,
@@ -785,22 +805,49 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           _field(_catalogVersion, 'Versión del catálogo'),
           const _ControlLabel('Proveedor de pago'),
-          _segmented<String>(
-            value: _paymentProvider,
-            values: const [
-              ('getnet_usb', 'Getnet USB/COM'),
-              ('simulator', 'Simulador'),
+          DropdownButtonFormField<String>(
+            key: const Key('payment-provider-select'),
+            initialValue: _paymentProvider,
+            decoration: const InputDecoration(
+              labelText: 'POS con el que trabajará el tótem',
+            ),
+            items: const [
+              DropdownMenuItem(value: 'getnet_usb', child: Text('Getnet')),
+              DropdownMenuItem(
+                value: 'bci_wired',
+                child: Text('BCI Pagos · por cable'),
+              ),
+              DropdownMenuItem(
+                value: 'simulator',
+                child: Text('Simulador de pruebas'),
+              ),
             ],
-            onChanged: (value) => setState(() => _paymentProvider = value),
+            onChanged: (value) {
+              if (value != null) setState(() => _paymentProvider = value);
+            },
           ),
+          if (_paymentProvider == 'bci_wired') ...[
+            const SizedBox(height: 18),
+            BciPosSettings(
+              merchantId: _bciMerchantId,
+              port: _bciPort,
+              saleType: _bciSaleType,
+              printOnPos: _bciPrintOnPos,
+              onSaleTypeChanged: (value) =>
+                  setState(() => _bciSaleType = value),
+              onPrintOnPosChanged: (value) =>
+                  setState(() => _bciPrintOnPos = value),
+            ),
+          ],
           if (Platform.isWindows) ...[
             const SizedBox(height: 8),
-            _field(
-              _windowsGetnetPort,
-              'Puerto COM del Getnet IM30',
-              hint: 'Vacío = detección automática PAX; ejemplo COM5',
-              required: false,
-            ),
+            if (_paymentProvider == 'getnet_usb')
+              _field(
+                _windowsGetnetPort,
+                'Puerto COM del Getnet IM30',
+                hint: 'Vacío = detección automática PAX; ejemplo COM5',
+                required: false,
+              ),
             _field(
               _windowsPrinterName,
               'Nombre de la impresora térmica Windows',
@@ -1303,7 +1350,7 @@ class _PaymentAuditSectionState extends ConsumerState<_PaymentAuditSection> {
 
   @override
   Widget build(BuildContext context) => _Section(
-    title: 'Conciliación Getnet',
+    title: 'Conciliación del POS',
     subtitle: 'Historial local de intentos y resolución controlada de resultados inciertos.',
     icon: Icons.receipt_long_rounded,
     child: FutureBuilder<List<Map<String, dynamic>>>(
@@ -1355,6 +1402,13 @@ class _PaymentAuditSectionState extends ConsumerState<_PaymentAuditSection> {
               ),
               const SizedBox(height: 4),
               Text(
+                entry['provider'] == 'bci'
+                    ? 'POS: BCI Pagos'
+                    : entry['provider'] == 'simulator'
+                    ? 'POS: Simulador'
+                    : 'POS: Getnet',
+              ),
+              Text(
                 _statusLabel('${entry['status']}'),
                 style: TextStyle(
                   color: _isUnresolved('${entry['status']}')
@@ -1368,6 +1422,8 @@ class _PaymentAuditSectionState extends ConsumerState<_PaymentAuditSection> {
                       .isNotEmpty ==
                   true)
                 Text('Operación ${(entry['getnet'] as Map)['operationId']}'),
+              if ((entry['bci'] as Map?)?['operationId'] != null)
+                Text('Operación BCI ${(entry['bci'] as Map)['operationId']}'),
               Text(
                 '${entry['startedAt'] ?? ''}',
                 style: const TextStyle(color: AppColors.textSecondary),

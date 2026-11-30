@@ -37,7 +37,7 @@ class PaymentAuditBeginResult {
   final String? message;
 }
 
-/// Registro local duradero de cada intento Getnet.
+/// Registro local duradero de cada intento de cobro del POS seleccionado.
 ///
 /// No almacena PAN, fecha de vencimiento, PIN ni ningún dato sensible de la
 /// tarjeta. Conserva sólo identificadores y los últimos cuatro dígitos que el
@@ -56,6 +56,7 @@ class PaymentAuditRepository {
     required String transactionId,
     required int orderNumber,
     required int amount,
+    String provider = 'getnet',
   }) => _exclusive(() async {
     final directory = await _directory();
     final entries = await _read(directory);
@@ -90,6 +91,7 @@ class PaymentAuditRepository {
       'transactionId': transactionId,
       'orderNumber': orderNumber,
       'amount': amount,
+      'provider': provider,
       'status': PaymentAuditStatus.processing.name,
       'startedAt': now,
       'updatedAt': now,
@@ -125,6 +127,10 @@ class PaymentAuditRepository {
           'outcomeCertain': result.outcomeCertain,
           'message': result.message ?? '',
           'paymentReference': result.authorizationCode,
+          if (result.bciTransaction != null) ...{
+            'provider': 'bci',
+            'bci': result.bciTransaction!.toJson(),
+          },
           if (transaction != null) 'getnet': _getnetJson(transaction),
         };
       });

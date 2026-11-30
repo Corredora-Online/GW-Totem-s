@@ -105,7 +105,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump();
     expect(find.byKey(const Key('payment-terminal-indicator')), findsOneWidget);
-    expect(find.byKey(const Key('payment-terminal-arrow-right')), findsOneWidget);
+    expect(
+      find.byKey(const Key('payment-terminal-arrow-right')),
+      findsOneWidget,
+    );
 
     await tester.pump(const Duration(milliseconds: 900));
     await tester.pump(const Duration(milliseconds: 900));
@@ -139,6 +142,7 @@ class _InMemoryPaymentAuditRepository extends PaymentAuditRepository {
     required String transactionId,
     required int orderNumber,
     required int amount,
+    String provider = 'getnet',
   }) async => const PaymentAuditBeginResult.allowed('audit-entry');
 
   @override

@@ -55,6 +55,7 @@ class _UnusedPaymentAudit extends PaymentAuditRepository {
     required String transactionId,
     required int orderNumber,
     required int amount,
+    String provider = 'getnet',
   }) async {
     calls++;
     throw StateError('Un pedido gratuito no inicia auditoría de cobro');

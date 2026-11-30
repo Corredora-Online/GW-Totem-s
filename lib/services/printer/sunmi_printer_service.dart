@@ -73,10 +73,26 @@ class SunmiPrinterService implements PrinterService {
       ..writeln(_row('TOTAL', formatClp(order.total)))
       ..writeln('-' * _lineWidth)
       ..writeln(
-        _center(order.total == 0 ? 'PEDIDO SIN COBRO' : 'PAGO GETNET APROBADO'),
+        _center(
+          order.total == 0
+              ? 'PEDIDO SIN COBRO'
+              : order.bciTransaction != null
+              ? 'PAGO BCI PAGOS APROBADO'
+              : 'PAGO GETNET APROBADO',
+        ),
       );
     final getnet = order.getnetTransaction;
-    if (order.total != 0 && getnet != null) {
+    final bci = order.bciTransaction;
+    if (order.total != 0 && bci != null) {
+      _writeIfPresent(buffer, 'Comercio', bci.commerceCode);
+      _writeIfPresent(buffer, 'Terminal', bci.terminalId);
+      _writeIfPresent(buffer, 'Serie POS', bci.serialNumber);
+      _writeIfPresent(buffer, 'Operacion', bci.operationId);
+      _writeIfPresent(buffer, 'Autorizacion', bci.authorizationCode);
+      _writeIfPresent(buffer, 'Ticket', bci.ticket);
+      _writeIfPresent(buffer, 'Tarjeta', bci.cardType);
+      buffer.writeln(_row('Monto POS', formatClp(bci.amount)));
+    } else if (order.total != 0 && getnet != null) {
       _writeIfPresent(
         buffer,
         'Respuesta',

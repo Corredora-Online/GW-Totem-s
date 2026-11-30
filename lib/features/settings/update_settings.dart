@@ -11,6 +11,7 @@ class UpdateSettings extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final update = ref.watch(updateProvider);
     final config = ref.watch(deviceConfigProvider);
+    final testBuild = ref.watch(isTestBuildProvider);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -29,11 +30,13 @@ class UpdateSettings extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              'Actualizaciones automáticas: ${config.autoUpdates ? "activadas" : "desactivadas"}',
+              testBuild
+                  ? 'Compilación de pruebas: actualizaciones suspendidas.'
+                  : 'Actualizaciones automáticas: ${config.autoUpdates ? "activadas" : "desactivadas"}',
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
-              onPressed: update.busy
+              onPressed: update.busy || testBuild
                   ? null
                   : () => ref
                         .read(updateProvider.notifier)

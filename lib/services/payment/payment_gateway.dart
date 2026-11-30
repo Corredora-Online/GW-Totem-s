@@ -1,4 +1,5 @@
 import '../../domain/models/order.dart';
+import '../../domain/models/bci_transaction.dart';
 
 class PaymentResult {
   const PaymentResult({
@@ -6,6 +7,7 @@ class PaymentResult {
     required this.authorizationCode,
     this.message,
     this.getnetTransaction,
+    this.bciTransaction,
     this.outcomeCertain = true,
     this.cancelled = false,
   });
@@ -13,6 +15,7 @@ class PaymentResult {
   final String authorizationCode;
   final String? message;
   final GetnetTransactionData? getnetTransaction;
+  final BciTransactionData? bciTransaction;
 
   /// `false` cuando la solicitud salió hacia el POS pero no llegó una
   /// respuesta final verificable. En ese caso no es seguro volver a cobrar.

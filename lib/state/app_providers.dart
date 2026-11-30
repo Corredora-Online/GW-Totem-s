@@ -16,6 +16,7 @@ import '../domain/repositories/order_repository.dart';
 import '../services/dte/dte_service.dart';
 import '../services/nfc/nfc_service.dart';
 import '../services/payment/getnet_usb_payment_gateway.dart';
+import '../services/payment/bci_wired_payment_gateway.dart';
 import '../services/payment/windows_getnet_payment_gateway.dart';
 import '../services/payment/payment_gateway.dart';
 import '../services/printer/printer_service.dart';
@@ -75,6 +76,14 @@ final orderSyncProvider = Provider<void>((ref) {
 
 final paymentGatewayProvider = Provider<PaymentGateway>((ref) {
   final config = ref.watch(deviceConfigProvider);
+  if (config.paymentProvider == 'bci_wired') {
+    return BciWiredPaymentGateway(
+      merchantId: config.bciMerchantId,
+      port: config.bciPort,
+      saleType: config.bciSaleType,
+      printOnPos: config.bciPrintOnPos,
+    );
+  }
   if (config.paymentProvider != 'simulator') {
     if (Platform.isWindows) {
       return WindowsGetnetPaymentGateway(port: config.windowsGetnetPort);
