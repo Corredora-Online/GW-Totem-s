@@ -88,6 +88,29 @@ detener y obtener una candidata con la firma instalada. No usar `adb uninstall`
 para forzar la instalación. El script exige serial explícito porque el POS BCI
 y el tótem pueden aparecer como dispositivos Android diferentes.
 
+Antes de instalar, también comprueba el paquete, verifica criptográficamente
+ambos APK y compara sus certificados SHA-256 y versionCode. Rechaza otra app,
+una firma distinta, un downgrade o una instalación anterior que no pueda
+identificar. Vuelve a comprobar que Gour-net esté cerrada justo antes de
+actualizar. No firma APK ni termina procesos automáticamente.
+
+Necesita `aapt`, `apksigner` y Java. Detecta Android build-tools desde
+`ANDROID_SDK_ROOT`, `ANDROID_HOME` o las rutas habituales del SDK en Mac/Linux.
+Se pueden indicar rutas explícitas con `ADB_BIN`, `AAPT_BIN`, `APKSIGNER_BIN`
+y `JAVA_HOME` (por ejemplo, el JBR de Android Studio).
+
+Los controles de instalación se prueban sin dispositivos ni claves con:
+
+```sh
+python3 scripts/android/test_install_test_apk.py
+```
+
+Cerrar la actividad puede dejar un proceso vacío en caché en Android. El
+instalador también lo detecta y se detiene. Antes de terminar ese proceso para
+mantenimiento, confirmar el cierre con el operador y revisar que no exista
+una actividad, servicio ni pago en curso. No usar el cierre forzado como forma
+de resolver una operación incierta.
+
 Para la venta desde la app, el cable del POS debe conectarse al USB host del
 tótem. El enlace Mac → tótem por ADB permite instalar y diagnosticar; no reenvía
 automáticamente al tótem otro dispositivo USB conectado al Mac.
@@ -97,3 +120,60 @@ POS, aprobación y rechazo, cancelación desde el terminal, desconexión/timeout
 ausencia de doble cobro, comprobante y pedido en Gour-net, y regresión Getnet.
 La publicación sigue pendiente de confirmación del usuario después de estas
 pruebas. Los tests con el canal nativo simulado no sustituyen estas pruebas.
+
+## Comprobación local del 30 de noviembre de 2026
+
+Se detectaron por USB/ADB un SUNMI K2 (Android 7.1.2, ABI arm64-v8a y
+armeabi-v7a) y un PAX A920Pro con `cl.bci.bcipagos.dev` versión `2.4.0p2`
+(versionCode 186). El A920Pro está conectado al Mac, no al USB host del K2.
+El Mac expone tres puertos seriales para ese POS; enumerarlos no identifica
+cuál usa BCI ni demuestra una conexión `CONNTEST`.
+
+El K2 tenía Gour-net 1.0.0 (versionCode 1) con una firma de desarrollo distinta
+de la candidata de Actions. Se verificó que la clave de desarrollo local sí
+coincidía con la instalación. Se firmó una copia exclusivamente local de la
+candidata 24 con esa misma clave y se comprobó que sus archivos de aplicación
+eran idénticos a los del artefacto original. Tras confirmar el cierre y revisar
+el proceso vacío en caché, se actualizó con `adb install -r --no-streaming`.
+La versión instalada es 1.0.6-bci-test.24 (1000006), conservando el directorio
+de datos. Se comprobó su arranque. No se publicó ningún release.
+
+Esta copia mantiene `POS_TEST_BUILD=true` y no incluye el transporte nativo.
+No se ha comprobado `CONNTEST` real ni se ha ejecutado una venta BCI. Las
+pruebas físicas siguen pendientes del kit serial y de coordinar monto y tarjeta
+con el operador. La candidata firmada con la clave de producción no debe
+usarse para actualizar este tótem sin resolver antes la compatibilidad de firma.
+
+Con el operador dentro de Configuración → Operación se seleccionó BCI
+temporalmente, sin guardar el cambio de proveedor. El botón **Probar conexión
+sin cobro** mostró: «Falta el SDK serial BCI para este sistema. La conexión aún
+no está verificada». Esto verifica el aviso de transporte ausente en el K2;
+no verifica comunicación con el A920Pro. No se ingresó un MID de ejemplo ni se
+inició una venta. Los 16 tests de los controles del instalador y su comprobación
+de sintaxis Bash pasaron; no se repitieron los checks Flutter al no modificar
+el código de la app.
+
+La revisión de la guía, sus secciones de arquitectura, estructura, API serial,
+flujo, errores y patrones, y el índice oficial `llms.txt` no localizó un enlace
+al SDK serial. La biblioteca AAR de la sección A2A corresponde a otra modalidad;
+no acredita soporte serial en un tótem separado.
+
+### Información a solicitar a BCI / Pago Fácil
+
+Texto preparado para el contacto del proveedor (sin envío automático):
+
+[Solicitud lista para copiar a BCI](bci-provider-request.txt).
+
+> Necesitamos completar POS integrado por cable entre Gour-net en un SUNMI K2
+> con Android 7.1.2 (API 25, arm64-v8a / armeabi-v7a) y un PAX A920Pro con
+> BciPagos 2.4.0p2 (`cl.bci.bcipagos.dev`, versionCode 186). Recibimos los
+> enlaces de documentación, pero no el kit de comunicación. ¿Pueden entregar
+> el SDK serial oficial para Android y Windows x64, sus headers, manual,
+> ejemplo funcional de CONNTEST y WSSPOSINT.INI? Confirmar compatibilidad del
+> firmware, habilitación del modo integrado por cable, interfaz USB/puerto,
+> parámetros seriales y control de flujo. Si no hay SDK Android, necesitamos
+> la especificación completa de encuadre y CRC16 (variante, polinomio,
+> inicialización, reflexión, XOR final, bytes cubiertos y vectores de prueba),
+> ACK/NAK, límites, timeouts y reglas de reintento/consulta de resultado que
+> eviten cobros duplicados. Confirmar también los códigos de CONNTEST y SALE
+> para esta versión. No iniciaremos cobros hasta validar CONNTEST sin venta.
