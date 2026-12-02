@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gournet_kiosk/data/local/payment_audit_repository.dart';
 import 'package:gournet_kiosk/domain/models/device_config.dart';
+import 'package:gournet_kiosk/domain/models/bci_transaction.dart';
+import 'package:gournet_kiosk/services/payment/payment_gateway.dart';
 import 'package:gournet_kiosk/services/updates/release_updater.dart';
 import 'package:gournet_kiosk/state/app_providers.dart';
 import 'package:gournet_kiosk/state/device_config_controller.dart';
@@ -72,11 +74,81 @@ void main() {
     expect(installs, 0);
     expect(container.read(updateProvider).installing, false);
   });
+  test('una candidata no consulta ni instala releases de producción', () async {
+    final candidate = ProviderContainer(
+      overrides: [
+        isTestBuildProvider.overrideWithValue(true),
+        releaseUpdaterProvider.overrideWithValue(updater),
+      ],
+    );
+    addTearDown(candidate.dispose);
+    await candidate
+        .read(updateProvider.notifier)
+        .check(screenIdle: () => true, manual: true);
+    expect(updater.checks, 0);
+    expect(installs, 0);
+    expect(
+      candidate.read(updateProvider).message,
+      contains('Compilación de pruebas'),
+    );
+  });
+  test(
+    'la versión local descarta incluso la búsqueda manual de releases',
+    () async {
+      final local = ProviderContainer(
+        overrides: [
+          isLocalOperationalBuildProvider.overrideWithValue(true),
+          updatePlatformProvider.overrideWithValue('android'),
+          initialDeviceConfigProvider.overrideWithValue(
+            const DeviceConfig(apiKey: 'test', branchCode: 'test-tus'),
+          ),
+          releaseUpdaterProvider.overrideWithValue(updater),
+        ],
+      );
+      addTearDown(local.dispose);
+
+      await local
+          .read(updateProvider.notifier)
+          .check(screenIdle: () => true, manual: true);
+      expect(updater.checks, 0);
+      expect(installs, 0);
+      expect(
+        local.read(updateProvider).message,
+        contains('instalación manual'),
+      );
+    },
+  );
   test('an unresolved payment blocks installation', () async {
     await audit.begin(transactionId: 'pending', orderNumber: 1, amount: 500);
     await container.read(updateProvider.notifier).check(screenIdle: () => true);
     expect(installs, 0);
   });
+  test(
+    'un 557 heredado bloquea la instalación igual que un nuevo cobro',
+    () async {
+      final pending = await audit.begin(
+        transactionId: 'old-bci',
+        orderNumber: 19,
+        amount: 5000,
+        provider: 'bci',
+      );
+      await audit.complete(
+        pending.entryId!,
+        PaymentResult(
+          approved: false,
+          authorizationCode: '',
+          bciEvidence: BciResponseEvidence.fromResponse({
+            'responseCode': 557,
+          }, expectedMetadata: 'old-bci'),
+        ),
+      );
+      await container
+          .read(updateProvider.notifier)
+          .check(screenIdle: () => true);
+      expect(installs, 0);
+      expect(container.read(updateProvider).installing, isFalse);
+    },
+  );
   test(
     'rechecks idle after download and does not interrupt customer',
     () async {

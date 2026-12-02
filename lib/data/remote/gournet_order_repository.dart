@@ -131,6 +131,12 @@ class GournetOrderRepository implements OrderRepository {
     if (order.total == 0) {
       return 'Pedido sin cobro (total 0) generado por Gour-net Kiosk $kioskId.';
     }
+    final bci = order.bciTransaction;
+    if (bci != null) {
+      return 'Pedido generado por Gour-net Kiosk $kioskId. '
+          'BCI Pagos terminal=${bci.terminalId}, operacion=${bci.operationId}, '
+          'autorizacion=${bci.authorizationCode}, ticket=${bci.ticket}.';
+    }
     final getnet = order.getnetTransaction;
     if (getnet == null) return 'Pedido generado por Gour-net Kiosk $kioskId.';
     return 'Pedido generado por Gour-net Kiosk $kioskId. '

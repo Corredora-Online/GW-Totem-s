@@ -16,12 +16,14 @@ import '../domain/repositories/order_repository.dart';
 import '../services/dte/dte_service.dart';
 import '../services/nfc/nfc_service.dart';
 import '../services/payment/getnet_usb_payment_gateway.dart';
+import '../services/payment/bci_wired_payment_gateway.dart';
 import '../services/payment/windows_getnet_payment_gateway.dart';
 import '../services/payment/payment_gateway.dart';
 import '../services/printer/printer_service.dart';
 import '../services/printer/sunmi_printer_service.dart';
 import '../services/scanner/scanner_service.dart';
 import '../services/speaker/speaker_service.dart';
+import '../services/updates/release_updater.dart';
 import 'device_config_controller.dart';
 
 final paymentAuditRepositoryProvider = Provider<PaymentAuditRepository>(
@@ -75,11 +77,22 @@ final orderSyncProvider = Provider<void>((ref) {
 
 final paymentGatewayProvider = Provider<PaymentGateway>((ref) {
   final config = ref.watch(deviceConfigProvider);
+  if (config.paymentProvider == 'bci_wired') {
+    return BciWiredPaymentGateway(
+      merchantId: config.bciMerchantId,
+      port: config.bciPort,
+      saleType: config.bciSaleType,
+      printOnPos: config.bciPrintOnPos,
+    );
+  }
   if (config.paymentProvider != 'simulator') {
     if (Platform.isWindows) {
       return WindowsGetnetPaymentGateway(port: config.windowsGetnetPort);
     }
     return const GetnetUsbPaymentGateway();
+  }
+  if (!AppRelease.showSimulationControls) {
+    return const _UnconfiguredPaymentGateway();
   }
   return MockGetnetGateway(
     shouldApprove: config.paymentOutcome == MockPaymentOutcome.approved,
@@ -89,18 +102,22 @@ final paymentGatewayProvider = Provider<PaymentGateway>((ref) {
 final dteServiceProvider = Provider<DteService>((ref) {
   final config = ref.watch(deviceConfigProvider);
   return MockDteService(
-    shouldSucceed: config.dteOutcome == MockDteOutcome.success,
+    shouldSucceed:
+        !AppRelease.showSimulationControls ||
+        config.dteOutcome == MockDteOutcome.success,
   );
 });
 
 final printerServiceProvider = Provider<PrinterService>((ref) {
   final config = ref.watch(deviceConfigProvider);
-  if (config.printerState == MockPrinterState.noPaper) {
+  if (AppRelease.showSimulationControls &&
+      config.printerState == MockPrinterState.noPaper) {
     return const MockPrinterService(hasPaper: false);
   }
   return SunmiPrinterService(
     restaurantName: config.restaurantName,
     windowsPrinterName: config.windowsPrinterName,
+    windowsWideReceipts: config.windowsWideReceipts,
   );
 });
 
@@ -111,3 +128,22 @@ final nfcServiceProvider = Provider<NfcService>((ref) => MockNfcService());
 final speakerServiceProvider = Provider<SpeakerService>(
   (ref) => MockSpeakerService(),
 );
+
+class _UnconfiguredPaymentGateway implements PaymentGateway {
+  const _UnconfiguredPaymentGateway();
+
+  @override
+  Future<PaymentResult> pay({
+    required int amount,
+    required String transactionId,
+    required int ticketNumber,
+  }) async => const PaymentResult(
+    approved: false,
+    authorizationCode: '',
+    message: 'Selecciona un POS en Configuración → Operación.',
+  );
+
+  @override
+  Future<PaymentCancellationResult> cancelActivePayment() async =>
+      const PaymentCancellationResult(accepted: false);
+}

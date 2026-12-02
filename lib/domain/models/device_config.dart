@@ -38,8 +38,13 @@ class DeviceConfig {
     this.adminPinHash = '',
     this.catalogVersion = 'remote-v1',
     this.paymentProvider = 'getnet_usb',
+    this.bciMerchantId = '',
+    this.bciPort = '',
+    this.bciSaleType = 'AFECTA',
+    this.bciPrintOnPos = true,
     this.windowsGetnetPort = '',
     this.windowsPrinterName = '',
+    this.windowsWideReceipts = false,
     this.paymentTerminalSide = PaymentTerminalSide.right,
     this.paymentTerminalVerticalPosition =
         PaymentTerminalVerticalPosition.center,
@@ -80,12 +85,17 @@ class DeviceConfig {
   final String adminPinHash;
   final String catalogVersion;
   final String paymentProvider;
+  final String bciMerchantId;
+  final String bciPort;
+  final String bciSaleType;
+  final bool bciPrintOnPos;
 
   /// Puerto COM del IM30 en Windows. Vacío: autodetección PAX por VID/PID.
   final String windowsGetnetPort;
 
   /// Nombre exacto de la impresora térmica instalada en Windows.
   final String windowsPrinterName;
+  final bool windowsWideReceipts;
   final PaymentTerminalSide paymentTerminalSide;
   final PaymentTerminalVerticalPosition paymentTerminalVerticalPosition;
   final bool online;
@@ -122,8 +132,13 @@ class DeviceConfig {
     String? adminPinHash,
     String? catalogVersion,
     String? paymentProvider,
+    String? bciMerchantId,
+    String? bciPort,
+    String? bciSaleType,
+    bool? bciPrintOnPos,
     String? windowsGetnetPort,
     String? windowsPrinterName,
+    bool? windowsWideReceipts,
     PaymentTerminalSide? paymentTerminalSide,
     PaymentTerminalVerticalPosition? paymentTerminalVerticalPosition,
     bool? online,
@@ -156,8 +171,13 @@ class DeviceConfig {
     adminPinHash: adminPinHash ?? this.adminPinHash,
     catalogVersion: catalogVersion ?? this.catalogVersion,
     paymentProvider: paymentProvider ?? this.paymentProvider,
+    bciMerchantId: bciMerchantId ?? this.bciMerchantId,
+    bciPort: bciPort ?? this.bciPort,
+    bciSaleType: bciSaleType ?? this.bciSaleType,
+    bciPrintOnPos: bciPrintOnPos ?? this.bciPrintOnPos,
     windowsGetnetPort: windowsGetnetPort ?? this.windowsGetnetPort,
     windowsPrinterName: windowsPrinterName ?? this.windowsPrinterName,
+    windowsWideReceipts: windowsWideReceipts ?? this.windowsWideReceipts,
     paymentTerminalSide: paymentTerminalSide ?? this.paymentTerminalSide,
     paymentTerminalVerticalPosition:
         paymentTerminalVerticalPosition ?? this.paymentTerminalVerticalPosition,
@@ -191,8 +211,13 @@ class DeviceConfig {
     'activationEndpoint': activationEndpoint,
     'catalogVersion': catalogVersion,
     'paymentProvider': paymentProvider,
+    'bciMerchantId': bciMerchantId,
+    'bciPort': bciPort,
+    'bciSaleType': bciSaleType,
+    'bciPrintOnPos': bciPrintOnPos,
     'windowsGetnetPort': windowsGetnetPort,
     'windowsPrinterName': windowsPrinterName,
+    'windowsWideReceipts': windowsWideReceipts,
     'paymentTerminalSide': paymentTerminalSide.name,
     'paymentTerminalVerticalPosition': paymentTerminalVerticalPosition.name,
     'online': online,
@@ -279,8 +304,15 @@ class DeviceConfig {
       adminPinHash: adminPinHash,
       catalogVersion: text('catalogVersion', defaults.catalogVersion),
       paymentProvider: text('paymentProvider', defaults.paymentProvider),
+      bciMerchantId: json['bciMerchantId']?.toString().trim() ?? '',
+      bciPort: json['bciPort']?.toString().trim() ?? '',
+      bciSaleType: const {'AFECTA', 'EXENTA'}.contains(json['bciSaleType'])
+          ? json['bciSaleType'] as String
+          : defaults.bciSaleType,
+      bciPrintOnPos: json['bciPrintOnPos'] as bool? ?? defaults.bciPrintOnPos,
       windowsGetnetPort: json['windowsGetnetPort']?.toString().trim() ?? '',
       windowsPrinterName: json['windowsPrinterName']?.toString().trim() ?? '',
+      windowsWideReceipts: json['windowsWideReceipts'] == true,
       paymentTerminalSide: enumValue(
         PaymentTerminalSide.values,
         json['paymentTerminalSide'],

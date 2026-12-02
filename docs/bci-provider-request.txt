@@ -1,0 +1,37 @@
+Asunto: Kit serial para integrar SUNMI K2 con POS BCI PAX A920Pro por cable
+
+Hola,
+
+Gracias por los enlaces. Ya implementamos la mensajería de venta BCI y
+la configuración en Gour-net Kiosk. Para completar la comunicación por
+cable necesitamos el kit serial que la documentación denomina MiDLL /
+SerialPOS / libserial, con un enlace al paquete descargable y al manual.
+
+El equipo de caja es un SUNMI K2 con Android 7.1.2 (API 25), compatible
+con arm64-v8a y armeabi-v7a. El POS es un PAX A920Pro con BciPagos
+2.4.0p2, paquete cl.bci.bcipagos.dev, versionCode 186.
+
+Necesitamos:
+
+1. SDK serial compatible con Android del SUNMI K2, headers y ejemplo de
+   CONNTEST. También necesitaremos la biblioteca para Windows x64.
+2. Confirmación de que este POS/firmware admite POS integrado por cable,
+   cómo habilitarlo y el MID de pruebas que corresponde utilizar.
+3. Interfaz USB/puerto correcto, parámetros seriales, control de flujo,
+   configuración WSSPOSINT.INI y forma de cargarla en cada plataforma.
+4. Códigos de retorno, reglas de timeout/reintento y consulta de resultado
+   ante una respuesta perdida, para evitar cobros duplicados.
+
+Si no existe SDK serial para Android, necesitamos la especificación
+completa del protocolo: encuadre, límites, ACK/NAK, tiempos y CRC16 con
+variante, polinomio, inicialización, reflexión, XOR final, bytes cubiertos
+y vectores de prueba. La referencia pública a CRC16 no alcanza para
+implementar un transporte compatible.
+
+La aplicación corre en el tótem, que es un equipo separado del POS;
+necesitamos la modalidad por cable, no App To App dentro del A920Pro.
+Antes de coordinar una venta validaremos CONNTEST sin cobro.
+
+¿Nos pueden enviar el paquete y un contacto técnico para esta integración?
+
+Gracias.

@@ -8,6 +8,7 @@ void main() {
       adminPinHash: 'pin',
       windowsGetnetPort: 'COM5',
       windowsPrinterName: 'POS-80',
+      windowsWideReceipts: true,
     );
     final serialized = config.toJson();
     expect(serialized['apiKey'], isNull);
@@ -19,6 +20,9 @@ void main() {
     );
     expect(restored.windowsGetnetPort, 'COM5');
     expect(restored.windowsPrinterName, 'POS-80');
+    expect(restored.windowsWideReceipts, isTrue);
+    final legacy = DeviceConfig.fromJson({}, apiKey: '', adminPinHash: '');
+    expect(legacy.windowsWideReceipts, isFalse);
     expect(restored.apiKey, 'secure-secret');
   });
 }

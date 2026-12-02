@@ -1,4 +1,5 @@
 import 'cart_item.dart';
+import 'bci_transaction.dart';
 
 enum OrderType { eatIn, takeAway }
 
@@ -61,6 +62,7 @@ class Order {
     required this.createdAt,
     required this.paymentReference,
     this.getnetTransaction,
+    this.bciTransaction,
     this.status = SaleStatus.draft,
   });
 
@@ -74,6 +76,7 @@ class Order {
   final DateTime createdAt;
   final String paymentReference;
   final GetnetTransactionData? getnetTransaction;
+  final BciTransactionData? bciTransaction;
   final SaleStatus status;
 
   int get subtotal => items.fold(0, (sum, item) => sum + item.total);
@@ -95,6 +98,7 @@ class Order {
     createdAt: createdAt,
     paymentReference: paymentReference,
     getnetTransaction: getnetTransaction,
+    bciTransaction: bciTransaction,
     status: status ?? this.status,
   );
 }

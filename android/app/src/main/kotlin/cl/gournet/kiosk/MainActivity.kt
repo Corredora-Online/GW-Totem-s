@@ -44,6 +44,7 @@ class MainActivity : FlutterActivity() {
     private var activeGetnetPayment: GetnetPaymentRequest? = null
     private var kioskExitRequested = false
     private var kioskEnabled = false
+    private var bciChannel: BciUsbChannel? = null
 
     private val kioskPreferences by lazy {
         getSharedPreferences("gournet_kiosk_native", Context.MODE_PRIVATE)
@@ -151,14 +152,22 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cl.gournet.kiosk/updates")
             .setMethodCallHandler { call, result ->
                 if (call.method != "installUpdate") result.notImplemented()
-                else if (activeGetnetPayment != null || pendingGetnetPayment != null) result.error("PAYMENT_ACTIVE", "Hay un pago en curso", null)
+                else if (activeGetnetPayment != null || pendingGetnetPayment != null || bciChannel?.isBusy == true) result.error("PAYMENT_ACTIVE", "Hay una operación POS en curso", null)
                 else UpdateInstaller.install(this, call.argument<String>("path"), result)
             }
-        kioskEnabled = kioskPreferences.getBoolean("enabled", false)
+        kioskEnabled = kioskPreferences.getBoolean("enabled", false) && AutoStartManager.isKioskModeAllowed(this)
         runCatching { AutoStartManager.synchronize(this) }
             .onFailure { Log.e(kioskLogTag, "No se pudo sincronizar el inicio automático", it) }
         registerUsbReceiver()
         registerGetnetUsbReceiver()
+        bciChannel = BciUsbChannel(
+            this, BuildConfig.BCI_SALES_ENABLED, BuildConfig.BCI_CERTIFICATION_ENABLED,
+            BuildConfig.BCI_CERTIFICATION_SERIAL,
+        ) {
+            activeGetnetPayment != null || pendingGetnetPayment != null
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cl.gournet.kiosk/bci")
+            .setMethodCallHandler(bciChannel)
         prepareUsbPrinter()
         bindPrinterService()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
@@ -173,6 +182,11 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "getKioskStatus" -> result.success(kioskStatus())
                     "setKioskEnabled" -> setKioskEnabled(call.arguments == true, result)
+                    "setKioskModeAllowed" -> {
+                        val allowed = call.arguments as? Boolean
+                        if (allowed == null) result.error("INVALID_KIOSK_MODE", "Falta el estado del modo kiosco", null)
+                        else setKioskModeAllowed(allowed, result)
+                    }
                     "setAutoStartEnabled" -> {
                         val enabled = call.arguments as? Boolean
                         if (enabled == null) {
@@ -205,7 +219,7 @@ class MainActivity : FlutterActivity() {
         if (kioskEnabled && !kioskExitRequested) {
             activateKioskMode()
         } else if (!kioskEnabled) {
-            deactivateKioskMode()
+            deactivateKioskMode(releaseLockTaskPermission = !AutoStartManager.isKioskModeAllowed(this))
         }
     }
 
@@ -220,16 +234,41 @@ class MainActivity : FlutterActivity() {
         super.onBackPressed()
     }
 
+    // Flutter reports activation independently of the administrator's preference.
     private fun setKioskEnabled(enabled: Boolean, result: MethodChannel.Result) {
-        kioskEnabled = enabled
+        val allowed = AutoStartManager.isKioskModeAllowed(this)
+        kioskEnabled = enabled && allowed
         kioskExitRequested = false
         kioskPreferences.edit().putBoolean("enabled", enabled).apply()
-        if (enabled) {
-            activateKioskMode()
-        } else {
-            deactivateKioskMode()
+        if (kioskEnabled) activateKioskMode()
+        else deactivateKioskMode(releaseLockTaskPermission = !allowed)
+        result.success(kioskEnabled)
+    }
+
+    private fun setKioskModeAllowed(allowed: Boolean, result: MethodChannel.Result) {
+        if (bciChannel?.isBusy == true || activeGetnetPayment != null || pendingGetnetPayment != null || UpdateInstaller.active) {
+            result.error("KIOSK_BUSY", "Espera a que termine la operación en curso", null)
+            return
         }
-        result.success(enabled)
+        try {
+            AutoStartManager.storeKioskModeAllowed(this, allowed)
+            kioskEnabled = kioskPreferences.getBoolean("enabled", false) && allowed
+            kioskExitRequested = false
+            // Apply HOME independently so a failure restoring one policy does
+            // not stop Android from attempting to restore the other controls.
+            if (kioskEnabled) {
+                activateKioskMode()
+            } else {
+                val home = runCatching { AutoStartManager.synchronize(this) }
+                check(deactivateKioskMode(releaseLockTaskPermission = !allowed)) {
+                    "Android no pudo liberar todos los controles del modo kiosco"
+                }
+                home.getOrThrow()
+            }
+            result.success(kioskStatus())
+        } catch (error: Exception) {
+            result.error("KIOSK_MODE_FAILED", error.message, null)
+        }
     }
 
     private fun activateKioskMode() {
@@ -240,10 +279,10 @@ class MainActivity : FlutterActivity() {
         }
 
         runCatching {
-            devicePolicyManager.setLockTaskPackages(
-                adminComponent,
-                arrayOf(packageName),
-            )
+            val packages = devicePolicyManager.getLockTaskPackages(adminComponent)
+            if (packageName !in packages) {
+                devicePolicyManager.setLockTaskPackages(adminComponent, packages + packageName)
+            }
         }.onFailure { Log.e(kioskLogTag, "No se pudo autorizar LockTask", it) }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -281,6 +320,10 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun exitKiosk(result: MethodChannel.Result) {
+        if (bciChannel?.isBusy == true || activeGetnetPayment != null) {
+            result.error("PAYMENT_ACTIVE", "Espera el resultado de la operación POS antes de salir", null)
+            return
+        }
         try {
             AutoStartManager.pauseForMaintenance(this)
         } catch (error: Exception) {
@@ -295,32 +338,51 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun deactivateKioskMode() {
+    private fun deactivateKioskMode(releaseLockTaskPermission: Boolean = false): Boolean {
+        var restored = true
+        fun restore(label: String, action: () -> Unit) {
+            runCatching(action).onFailure {
+                restored = false
+                Log.e(kioskLogTag, label, it)
+            }
+        }
         if (activityManager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) {
             runCatching { stopLockTask() }
                 .onFailure { Log.e(kioskLogTag, "No se pudo detener LockTask", it) }
         }
         if (devicePolicyManager.isDeviceOwnerApp(packageName)) {
-            kioskRestrictions.forEach { restriction ->
-                runCatching {
-                    devicePolicyManager.clearUserRestriction(adminComponent, restriction)
-                }.onFailure {
-                    Log.e(kioskLogTag, "No se pudo quitar la restricción $restriction", it)
+            if (releaseLockTaskPermission) {
+                restore("No se pudo quitar la autorización de LockTask") {
+                    val packages = devicePolicyManager.getLockTaskPackages(adminComponent)
+                    if (packageName in packages) {
+                        devicePolicyManager.setLockTaskPackages(
+                            adminComponent, packages.filterNot { it == packageName }.toTypedArray(),
+                        )
+                    }
                 }
             }
-            runCatching { devicePolicyManager.setStatusBarDisabled(adminComponent, false) }
-                .onFailure { Log.e(kioskLogTag, "No se pudo restaurar la barra de estado", it) }
-            runCatching { devicePolicyManager.setKeyguardDisabled(adminComponent, false) }
-                .onFailure { Log.e(kioskLogTag, "No se pudo restaurar la pantalla de bloqueo", it) }
+            kioskRestrictions.forEach { restriction ->
+                restore("No se pudo quitar la restricción $restriction") {
+                    devicePolicyManager.clearUserRestriction(adminComponent, restriction)
+                }
+            }
+            restore("No se pudo restaurar la barra de estado") {
+                check(devicePolicyManager.setStatusBarDisabled(adminComponent, false))
+            }
+            restore("No se pudo restaurar la pantalla de bloqueo") {
+                check(devicePolicyManager.setKeyguardDisabled(adminComponent, false))
+            }
         }
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         Log.i(kioskLogTag, "Modo kiosco inactivo")
+        return restored && activityManager.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE
     }
 
     private fun kioskStatus(): Map<String, Any> = mapOf(
         "deviceOwner" to devicePolicyManager.isDeviceOwnerApp(packageName),
         "lockTaskPermitted" to devicePolicyManager.isLockTaskPermitted(packageName),
         "enabled" to kioskEnabled,
+        "modeAllowed" to AutoStartManager.isKioskModeAllowed(this),
         "locked" to (
             activityManager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
         ),
@@ -352,7 +414,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun startGetnetPayment(call: MethodCall, result: MethodChannel.Result) {
-        if (activeGetnetPayment != null) {
+        if (activeGetnetPayment != null || bciChannel?.isBusy == true) {
             result.success(
                 GetnetPaymentOutcome(
                     approved = false,
@@ -554,6 +616,7 @@ class MainActivity : FlutterActivity() {
             header = arguments?.get("header") as? String ?: "RESTAURANT DEMO",
             orderNumber = arguments?.get("orderNumber") as? String ?: "0",
             body = arguments?.get("body") as? String ?: "",
+            body48 = arguments?.get("body48") as? String,
             footer = arguments?.get("footer") as? String ?: "",
             result = result,
         )
@@ -598,7 +661,11 @@ class MainActivity : FlutterActivity() {
                 claimed = connection.claimInterface(printerInterface, true)
                 check(claimed) { "No se pudo tomar control de la impresora USB" }
 
-                val payload = buildEscPosReceipt(request)
+                // The ICOD printer in the K2 fits 48 normal-size characters.
+                val isKioskPrinter = device.vendorId == 0x0483 &&
+                    device.productId == 0x7540 && device.productName == "ICOD_Thermal_Printer"
+                val body = if (isKioskPrinter) request.body48 ?: request.body else request.body
+                val payload = buildEscPosReceipt(request, body)
                 val transferred = connection.bulkTransfer(
                     outEndpoint,
                     payload,
@@ -633,7 +700,7 @@ class MainActivity : FlutterActivity() {
         }.start()
     }
 
-    private fun buildEscPosReceipt(request: UsbPrintRequest): ByteArray {
+    private fun buildEscPosReceipt(request: UsbPrintRequest, body: String): ByteArray {
         val init = byteArrayOf(0x1B, 0x40)
         val center = byteArrayOf(0x1B, 0x61, 0x01)
         val left = byteArrayOf(0x1B, 0x61, 0x00)
@@ -650,7 +717,7 @@ class MainActivity : FlutterActivity() {
             ascii("${request.header}\n") + normalSize +
             ascii("\nPEDIDO\n") + orderNumberSize + ascii("#${request.orderNumber}\n") +
             normalSize + boldOff +
-            left + ascii(request.body) +
+            left + ascii(body) +
             center + boldOn + ascii("\n${request.footer}\n") + boldOff +
             feedAndCut
     }
@@ -716,6 +783,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        bciChannel?.close()
+        bciChannel = null
         pendingUsbPrint?.let {
             complete(it.result, false, "La aplicación se cerró antes de imprimir")
         }
@@ -760,6 +829,7 @@ class MainActivity : FlutterActivity() {
         val header: String,
         val orderNumber: String,
         val body: String,
+        val body48: String?,
         val footer: String,
         val result: MethodChannel.Result,
     )

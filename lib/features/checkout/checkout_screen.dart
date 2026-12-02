@@ -104,6 +104,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final processing = checkout.stage == CheckoutStage.processing;
     final cancelling = checkout.stage == CheckoutStage.cancelling;
     final freeOrder = total == 0;
+    final bci = deviceConfig.paymentProvider == 'bci_wired';
     final indicatorOnLeft =
         deviceConfig.paymentTerminalSide == PaymentTerminalSide.left;
     final indicatorAtBottom =
@@ -212,16 +213,25 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                           ),
                           if (!freeOrder) ...[
                             const SizedBox(height: 26),
-                            OutlinedButton.icon(
-                              key: const Key('cancel-payment-button'),
-                              onPressed: processing
-                                  ? _requestCancellation
-                                  : null,
-                              icon: const Icon(Icons.close_rounded),
-                              label: Text(
-                                cancelling ? 'CANCELANDO...' : 'CANCELAR PAGO',
+                            if (bci)
+                              const Text(
+                                'Para cancelar, usa Cancelar en el POS BCI '
+                                'y espera su respuesta.',
+                                textAlign: TextAlign.center,
+                              )
+                            else
+                              OutlinedButton.icon(
+                                key: const Key('cancel-payment-button'),
+                                onPressed: processing
+                                    ? _requestCancellation
+                                    : null,
+                                icon: const Icon(Icons.close_rounded),
+                                label: Text(
+                                  cancelling
+                                      ? 'CANCELANDO...'
+                                      : 'CANCELAR PAGO',
+                                ),
                               ),
-                            ),
                           ],
                         ] else
                           Text(

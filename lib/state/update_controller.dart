@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/local/payment_audit_repository.dart';
+
 import '../services/updates/release_updater.dart';
 import 'app_providers.dart';
 import 'cart/cart_controller.dart';
@@ -26,6 +28,10 @@ final updateProvider = StateNotifierProvider<UpdateController, UpdateState>(
 );
 final releaseUpdaterProvider = Provider<ReleaseUpdater>(
   (ref) => ReleaseUpdater(),
+);
+final isTestBuildProvider = Provider<bool>((ref) => AppRelease.isTestBuild);
+final isLocalOperationalBuildProvider = Provider<bool>(
+  (ref) => AppRelease.isLocalOperationalBuild,
 );
 final updatePlatformProvider = Provider<String?>(
   (ref) => Platform.isAndroid
@@ -52,6 +58,20 @@ class UpdateController extends StateNotifier<UpdateState> {
     required bool Function() screenIdle,
     bool manual = false,
   }) async {
+    if (ref.read(isLocalOperationalBuildProvider)) {
+      state = const UpdateState(
+        message: 'Versión local. Actualización mediante instalación manual.',
+      );
+      return;
+    }
+    if (ref.read(isTestBuildProvider)) {
+      state = const UpdateState(
+        message:
+            'Compilación de pruebas: actualizaciones suspendidas. '
+            'La versión estable se instalará después de validar el POS.',
+      );
+      return;
+    }
     final platform = ref.read(updatePlatformProvider);
     if (state.busy || platform == null) return;
     if (!ref.read(deviceConfigProvider).isActivated) return;
@@ -77,13 +97,7 @@ class UpdateController extends StateNotifier<UpdateState> {
       );
       final file = await updater.download(artifact);
       final audit = await ref.read(paymentAuditRepositoryProvider).readAll();
-      final unresolved = audit.any(
-        (entry) => const {
-          'processing',
-          'cancellationRequested',
-          'uncertain',
-        }.contains(entry['status']),
-      );
+      final unresolved = audit.any(PaymentAuditRepository.isUnresolved);
       if (unresolved || !_idle(screenIdle)) {
         // Reuse the verified download at the next idle opportunity.
         _nextCheck = null;

@@ -1,5 +1,6 @@
 param(
-  [switch]$SkipTests
+  [switch]$SkipTests,
+  [switch]$LocalOperational
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,11 @@ if (-not $SkipTests) {
   flutter test
   if ($LASTEXITCODE -ne 0) { throw 'Las pruebas de Flutter fallaron.' }
 }
-flutter build windows --release
+$buildArguments = @('build', 'windows', '--release')
+if ($LocalOperational) {
+  $buildArguments += '--dart-define=LOCAL_OPERATIONAL_BUILD=true'
+}
+flutter @buildArguments
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo compilar para Windows.' }
 
 $bundle = Join-Path $project 'build\windows\x64\runner\Release'

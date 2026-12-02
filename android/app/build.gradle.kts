@@ -15,6 +15,7 @@ android {
     namespace = "cl.gournet.kiosk"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -34,6 +35,13 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        buildConfigField("boolean", "BCI_CERTIFICATION_ENABLED", providers.gradleProperty("bciCertificationEnabled").map { it == "true" }.getOrElse(false).toString())
+        val certificationSerial = providers.gradleProperty("bciCertificationSerial").orNull.orEmpty()
+        require(certificationSerial.matches(Regex("[0-9]{0,20}"))) { "Invalid certification POS serial" }
+        buildConfigField("String", "BCI_CERTIFICATION_SERIAL", "\"$certificationSerial\"")
+        // Fail closed for local hardware validation. Financial testing requires
+        // a deliberately separate build after the operator authorizes sales.
+        buildConfigField("boolean", "BCI_SALES_ENABLED", providers.gradleProperty("bciSalesEnabled").map { it == "true" }.getOrElse(false).toString())
     }
 
     signingConfigs {
@@ -65,4 +73,7 @@ flutter {
 
 dependencies {
     implementation("com.sunmi:printerlibrary:1.0.24")
+    implementation("com.github.mik3y:usb-serial-for-android:3.12.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

@@ -28,18 +28,19 @@ y las pruebas de reinicio en [inicio automático](autostart.md).
 ## Estado y requisitos
 
 El mismo proyecto Flutter ya incluye runner Windows, activación por código,
-catálogo/cache local, checkout/API y auditoría. Esta adaptación agrega transporte
-Getnet IM30 por puerto COM, impresión térmica ESC/POS por la cola RAW de Windows,
-video de espera y pantalla completa. La compilación nativa Windows y el Setup
-se verifican en GitHub Actions. El POS, la impresión y el reemplazo automático
-**aún deben probarse en un PC Windows real**; macOS no compila el `.exe` localmente.
+catálogo/cache local, checkout/API y auditoría. Windows tiene transportes COM
+para Getnet IM30 y BCI Pagos por cable, impresión térmica ESC/POS por la cola
+RAW, video de espera y pantalla completa. El checkout comparte con Android
+la validación de pagos BCI, la conciliación y los datos del comprobante.
+La compilación nativa y la prueba con un POS BCI y una impresora física
+requieren un PC Windows.
 
 Para desarrollar/compilar manualmente se necesita Windows 10/11 de 64 bits, Flutter con soporte desktop Windows y
 Visual Studio con la carga **Desktop development with C++**. Comprueba
 `flutter doctor -v` en Windows. Para reproducción del MP4, Windows debe contar
-con el códec requerido por Media Foundation. Para pagos, Getnet/PAX debe instalar
-el controlador que haga visible el IM30 como un puerto COM. Una impresora térmica
-compatible con ESC/POS debe estar instalada con un nombre estable.
+con el códec requerido por Media Foundation. El controlador del POS debe
+exponer su puerto COM. Una impresora térmica compatible con ESC/POS debe estar
+instalada con un nombre estable.
 
 ## Compilar y distribuir
 
@@ -59,6 +60,9 @@ propios y protege la API Key con el almacenamiento seguro del usuario.
 
 Para desarrollo rápido, `flutter run -d windows` desde el PC Windows.
 
+Para una candidata local con las actualizaciones automáticas suspendidas, agrega
+`-LocalOperational` al script. El ZIP queda en el mismo directorio de distribución.
+
 ## Activar y conectar hardware
 
 1. Crea primero una cuenta Windows **estándar** para el kiosco e inicia sesión
@@ -72,27 +76,52 @@ Para desarrollo rápido, `flutter run -d windows` desde el PC Windows.
    integrado activo**. La app intenta detectar automáticamente el USB PAX
    `VID_2FB8&PID_225E`; si no lo encuentra, ingresa `COM5` (o el puerto real)
    en **Configuración → Operación → Puerto COM del Getnet IM30**.
-3. Instala la impresora térmica en **Impresoras y escáneres**. En
+3. Para BCI Pagos, enchufa el POS BCI por USB al PC, déjalo en **Modo POS
+   Integrado** y verifica su COM en **Administrador de dispositivos**. En
+   **Configuración → Operación**, elige **BCI Pagos por cable**, indica el MID,
+   selecciona si la venta es afecta o exenta y decide si imprime el POS.
+   Con el puerto vacío, Gour-net busca un PAX compatible que responda a
+   `CONNTEST`. Si Windows lo enumera con otro identificador USB, si responde
+   más de un equipo o si el driver cambia el número de puerto, selecciona el
+   COM del POS BCI. Pulsa **Probar conexión sin cobro** y guarda. Windows usa el
+   protocolo BCI por COM directamente, sin instalar MiDLL.
+4. Instala la impresora térmica en **Impresoras y escáneres**. En
    **Configuración → Operación**, elígela de **Impresoras instaladas en Windows**,
-   pulsa **Imprimir prueba** y luego **Guardar**. Si no aparece, usa el botón de
+   pulsa **Imprimir prueba** y luego **Guardar**. El formato inicial tiene
+   42 columnas. Activa **Comprobante de 48 columnas** si tu impresora acepta
+   ese ancho y la prueba sale completa y centrada. Si no aparece, usa el botón de
    actualizar o escribe su nombre exacto. La app no envía comprobantes a la impresora predeterminada para
    evitar imprimirlos accidentalmente en una impresora de oficina. El driver
    debe aceptar trabajos **RAW ESC/POS**; la app usa codepage 850 y corte.
-4. Haz una venta de prueba. Comprueba en el POS el mismo número/monto que en el
-   kiosco, verifica el comprobante físico, el pedido enviado a Gour-net y el
-   registro local de conciliación. Si el POS recibió la venta pero se perdió
-   la respuesta, **no repitas el cobro**: la app conserva el estado incierto.
+5. Haz una venta de prueba en el ambiente de integración. Comprueba el monto,
+   el comprobante físico, el pedido enviado a Gour-net y la auditoría local.
+   Si Gour-net emite el único comprobante, comprueba que incluya número de
+   operación y código de autorización BCI. Verifica también un rechazo y una
+   desconexión durante la espera de tarjeta. Ante una respuesta incierta,
+   revisa el POS y concilia antes de enviar otro cobro.
 
 Puedes listar los puertos y nombres de impresora sin iniciar una venta con
 `powershell -ExecutionPolicy Bypass -File .\scripts\windows\check-hardware.ps1`.
 
-El puerto serial se configura a 115200, 8N1, DTR/RTS. Venta y cancelación usan
+El puerto serial de Getnet se configura a 115200, 8N1, DTR/RTS. Venta y cancelación usan
 los comandos Getnet `100`/`116` firmados con SHA-256. La cancelación va por la
 misma sesión COM mientras la venta sigue activa. Es necesario certificar esta
 implementación Windows y el conjunto PC/driver/IM30 con Getnet antes de uso
 productivo; la prueba anterior en SUNMI/Android no equivale a esa certificación.
 
+El puerto BCI se configura a 9600, 8N1, DTR/RTS. La venta usa el mismo puerto
+que acaba de confirmar `CONNTEST`. Con el POS esperando tarjeta, la cancelación
+se realiza desde el terminal. Ante una respuesta incierta, el siguiente intento
+queda bloqueado hasta conciliar. Los comandos de la compilación especial de
+certificación siguen disponibles en Android.
+
 ## Bloqueo de Windows
+
+En **Configuración → Seguridad → Modo kiosco**, puedes desactivar la pantalla
+completa para minimizar o cerrar Gour-net desde Windows. El cambio se guarda por
+cuenta y se reaplica al abrir. **Salir de la app** sigue disponible desde
+Configuración para mantenimiento. Si Windows tiene Shell Launcher, su regla de
+reinicio se administra desde Windows.
 
 Si aparece una pantalla negra que dice «No hay imágenes en Descargas», es el
 protector de pantalla **Fotos de Windows**, no la pantalla de reposo de Gour-net.

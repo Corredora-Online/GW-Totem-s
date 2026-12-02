@@ -11,6 +11,8 @@ class UpdateSettings extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final update = ref.watch(updateProvider);
     final config = ref.watch(deviceConfigProvider);
+    final testBuild = ref.watch(isTestBuildProvider);
+    final localBuild = ref.watch(isLocalOperationalBuildProvider);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -23,24 +25,28 @@ class UpdateSettings extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
             Text(update.message),
-            const SizedBox(height: 12),
-            Text(
-              'Fuente: ${AppRelease.repository}. La instalación espera a que no haya clientes ni pagos pendientes.',
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Actualizaciones automáticas: ${config.autoUpdates ? "activadas" : "desactivadas"}',
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: update.busy
-                  ? null
-                  : () => ref
-                        .read(updateProvider.notifier)
-                        .check(screenIdle: () => false, manual: true),
-              icon: const Icon(Icons.system_update),
-              label: const Text('Buscar y preparar actualización'),
-            ),
+            if (!localBuild) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Fuente: ${AppRelease.repository}. La instalación espera a que no haya clientes ni pagos pendientes.',
+              ),
+              const SizedBox(height: 12),
+              Text(
+                testBuild
+                    ? 'Compilación de pruebas: actualizaciones suspendidas.'
+                    : 'Actualizaciones automáticas: ${config.autoUpdates ? "activadas" : "desactivadas"}',
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: update.busy || testBuild
+                    ? null
+                    : () => ref
+                          .read(updateProvider.notifier)
+                          .check(screenIdle: () => false, manual: true),
+                icon: const Icon(Icons.system_update),
+                label: const Text('Buscar y preparar actualización'),
+              ),
+            ],
           ],
         ),
       ),

@@ -37,7 +37,7 @@ class PaymentAuditBeginResult {
   final String? message;
 }
 
-/// Registro local duradero de cada intento Getnet.
+/// Registro local duradero de cada intento de cobro del POS seleccionado.
 ///
 /// No almacena PAN, fecha de vencimiento, PIN ni ningún dato sensible de la
 /// tarjeta. Conserva sólo identificadores y los últimos cuatro dígitos que el
@@ -52,23 +52,55 @@ class PaymentAuditRepository {
   final PaymentAuditDirectoryResolver _storageDirectory;
   Future<void> _operationTail = Future<void>.value();
 
+  static bool isUnresolved(Map<String, dynamic> entry) {
+    if (const {
+      'processing',
+      'cancellationRequested',
+      'uncertain',
+    }.contains(entry['status'])) {
+      return true;
+    }
+    final evidence = entry['bciEvidence'];
+    final value = evidence is Map ? evidence['responseCode'] : null;
+    final code = value is int
+        ? value
+        : value is String
+        ? int.tryParse(value)
+        : null;
+    // Retrospectively hold communication/unknown responses from older builds.
+    return entry['provider'] == 'bci' &&
+        entry['status'] == 'declined' &&
+        entry['manualResolution'] == null &&
+        code != null &&
+        code != -1 &&
+        code != 5;
+  }
+
   Future<PaymentAuditBeginResult> begin({
     required String transactionId,
     required int orderNumber,
     required int amount,
+    String provider = 'getnet',
+    ({String type, String originalOperation})? bciAdjustment,
+    bool bciIntegrationTest = false,
   }) => _exclusive(() async {
     final directory = await _directory();
     final entries = await _read(directory);
-    final unresolved = entries.where((entry) {
-      return const {
-        'processing',
-        'cancellationRequested',
-        'uncertain',
-      }.contains(entry['status']);
-    }).firstOrNull;
+    final unresolved = entries.where(isUnresolved).firstOrNull;
     if (unresolved != null) {
       return const PaymentAuditBeginResult.blocked(
         'Existe un pago pendiente de conciliación. Solicita asistencia antes de reintentar.',
+      );
+    }
+    if (bciAdjustment != null &&
+        entries.any(
+          (entry) =>
+              entry['bciOriginalOperation'] ==
+                  bciAdjustment.originalOperation &&
+              (entry['status'] == 'approved' || isUnresolved(entry)),
+        )) {
+      return const PaymentAuditBeginResult.blocked(
+        'Esta venta ya tiene una cancelación o anulación registrada.',
       );
     }
     final approvedDuplicate = entries.where((entry) {
@@ -90,6 +122,12 @@ class PaymentAuditRepository {
       'transactionId': transactionId,
       'orderNumber': orderNumber,
       'amount': amount,
+      'provider': provider,
+      if (bciIntegrationTest) 'bciIntegrationTest': true,
+      if (bciAdjustment != null) ...{
+        'bciAdjustment': bciAdjustment.type,
+        'bciOriginalOperation': bciAdjustment.originalOperation,
+      },
       'status': PaymentAuditStatus.processing.name,
       'startedAt': now,
       'updatedAt': now,
@@ -109,25 +147,46 @@ class PaymentAuditRepository {
   );
 
   Future<void> complete(String entryId, PaymentResult result) =>
-      _update(entryId, (entry) {
-        final transaction = result.getnetTransaction;
-        final status = result.approved
-            ? PaymentAuditStatus.approved
-            : !result.outcomeCertain
-            ? PaymentAuditStatus.uncertain
-            : result.cancelled
-            ? PaymentAuditStatus.cancelled
-            : PaymentAuditStatus.declined;
-        return {
-          ...entry,
-          'status': status.name,
-          'updatedAt': DateTime.now().toUtc().toIso8601String(),
-          'outcomeCertain': result.outcomeCertain,
-          'message': result.message ?? '',
-          'paymentReference': result.authorizationCode,
-          if (transaction != null) 'getnet': _getnetJson(transaction),
-        };
-      });
+      _complete(entryId, result);
+
+  Future<void> completeRevalidated(String entryId, PaymentResult result) {
+    if (!result.approved || result.bciTransaction == null) {
+      throw ArgumentError('La evidencia BCI no fue validada como aprobación.');
+    }
+    return _complete(entryId, result, revalidated: true);
+  }
+
+  Future<void> _complete(
+    String entryId,
+    PaymentResult result, {
+    bool revalidated = false,
+  }) => _update(entryId, (entry) {
+    final transaction = result.getnetTransaction;
+    final status = result.approved
+        ? PaymentAuditStatus.approved
+        : !result.outcomeCertain
+        ? PaymentAuditStatus.uncertain
+        : result.cancelled
+        ? PaymentAuditStatus.cancelled
+        : PaymentAuditStatus.declined;
+    return {
+      ...entry,
+      'status': status.name,
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      'outcomeCertain': result.outcomeCertain,
+      'message': result.message ?? '',
+      'paymentReference': result.authorizationCode,
+      if (revalidated && result.approved && result.bciTransaction != null)
+        'bciRevalidatedAt': DateTime.now().toUtc().toIso8601String(),
+      if (result.bciTransaction != null) ...{
+        'provider': 'bci',
+        'bci': result.bciTransaction!.toJson(),
+      },
+      if (result.bciEvidence != null)
+        'bciEvidence': result.bciEvidence!.toJson(),
+      if (transaction != null) 'getnet': _getnetJson(transaction),
+    };
+  });
 
   Future<List<Map<String, dynamic>>> readAll() => _exclusive(() async {
     final entries = await _read(await _directory());
@@ -147,9 +206,15 @@ class PaymentAuditRepository {
           ? PaymentAuditStatus.approved.name
           : PaymentAuditStatus.declined.name,
       'outcomeCertain': true,
-      'manualResolution': paymentConfirmed
-          ? 'paymentConfirmed'
-          : 'noChargeConfirmed',
+      'manualResolution': switch ((
+        entry['bciAdjustment'] != null,
+        paymentConfirmed,
+      )) {
+        (true, true) => 'adjustmentConfirmed',
+        (true, false) => 'noAdjustmentConfirmed',
+        (false, true) => 'paymentConfirmed',
+        (false, false) => 'noChargeConfirmed',
+      },
       'manuallyResolvedAt': DateTime.now().toUtc().toIso8601String(),
       'updatedAt': DateTime.now().toUtc().toIso8601String(),
     },

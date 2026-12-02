@@ -4,6 +4,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      candidate_apk:
+        description: Build a signed test APK as an artifact, without creating a release
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -31,10 +37,19 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze
       - run: flutter test
+      - name: Verify BCI serial protocol
+        if: runner.os == 'Linux'
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic windows/runner/bci_wire_protocol.cpp windows/tests/bci_wire_protocol_test.cpp -o "$RUNNER_TEMP/bci-wire-test"
+          "$RUNNER_TEMP/bci-wire-test"
       - if: runner.os == 'Linux'
-        run: flutter build apk --debug
+        run: flutter build apk --debug --dart-define=POS_TEST_BUILD=true
+      - name: Verify Android BCI adapter
+        if: runner.os == 'Linux'
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest
       - if: runner.os == 'Windows'
-        run: flutter build windows --release
+        run: flutter build windows --release --dart-define=POS_TEST_BUILD=true --dart-define=APP_VERSION=test
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -45,3 +60,46 @@ jobs:
         with:
           name: windows-test-setup
           path: dist/*.exe
+      - name: Read stable version for a compatible test APK
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.candidate_apk
+        id: candidate_version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          candidate_tag=$(gh release view --json tagName --jq .tagName)
+          python scripts/release_manifest.py "$candidate_tag" >> "$GITHUB_OUTPUT"
+      - name: Restore existing Android signing key for device update
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.candidate_apk
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os, base64, pathlib
+          required = ['KEYSTORE', 'STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']
+          if not all(os.environ.get(k) for k in required):
+              raise SystemExit('Missing Android signing configuration; no unsigned candidate will be installed.')
+          path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'candidate.keystore'
+          path.write_bytes(base64.b64decode(os.environ['KEYSTORE'], validate=True))
+          def esc(s):
+              return s.replace('\\', '\\\\').replace('\n', '\\n').replace('\r', '\\r').replace('=', '\\=').replace(':', '\\:').replace(' ', '\\ ')
+          values = dict(storeFile=str(path), storePassword=os.environ['STORE_PASSWORD'], keyAlias=os.environ['KEY_ALIAS'], keyPassword=os.environ['KEY_PASSWORD'])
+          pathlib.Path('android/key.properties').write_text('\n'.join(k+'='+esc(v) for k,v in values.items()))
+          PY
+      - name: Build signed candidate without publishing a release
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.candidate_apk
+        env:
+          BASE_VERSION: ${{ steps.candidate_version.outputs.version }}
+          BASE_BUILD: ${{ steps.candidate_version.outputs.build }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          flutter build apk --release --build-name="${BASE_VERSION}-bci-test.${RUN_NUMBER}" --build-number="$BASE_BUILD" --dart-define=APP_VERSION="${BASE_VERSION}-bci-test.${RUN_NUMBER}" --dart-define=APP_BUILD_NUMBER="$BASE_BUILD" --dart-define=POS_TEST_BUILD=true
+      - if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.candidate_apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: bci-android-candidate-${{ github.run_number }}
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14

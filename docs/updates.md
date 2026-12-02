@@ -6,11 +6,11 @@ Repositorio autorizado: **Corredora-Online/GW-Totem-s**. Ningún workflow toca o
 
 1. Edita el proyecto desde GitHub (o tu computador) y guarda los cambios en `main`.
 2. Espera a que **Actions → Verify Android and Windows** termine en verde.
-3. En **Releases → Draft a new release**, crea un tag nuevo, por ejemplo `v1.0.1`, apuntando al commit revisado. Publica una release normal, no prerelease.
-4. **Build and publish release** compila Android y Windows. Después de que ambos pasan pruebas sube los instaladores y finalmente `update-manifest.json`.
+3. Crea un tag nuevo que apunte al commit revisado y una release en borrador para ese tag.
+4. Ejecuta **Build and publish release** con ese tag. Compila Android y Windows y adjunta ambos instaladores y `update-manifest.json` al borrador. Comprueba la firma del APK contra la release vigente y publica el borrador como release estable.
 5. Los equipos activados consultan cada 15 minutos mientras muestran la bienvenida. Descargan y verifican SHA-256. La instalación espera a no tener carrito, venta ni pago pendiente de conciliación.
 
-Editar código NO despliega por sí solo. Publicar una Release autoriza distribuirla a los equipos con esta función instalada. Primero prueba en hardware real. No habilites release immutability antes de terminar la subida de assets.
+Publicar una release estable la habilita para los equipos con el actualizador instalado. El APK de producción habilita ventas BCI y los instaladores de producción ocultan los simuladores. Los controles de certificación se mantienen deshabilitados.
 
 Tags aceptados: `vM.m.p`, números 0..999. El código interno es `M*1000000+m*1000+p`. Nunca reutilices tags ni reemplaces archivos publicados. Para corregir publica otra versión superior. No existe downgrade ni rollback automático.
 
