@@ -8,6 +8,7 @@ class PaymentResult {
     this.message,
     this.getnetTransaction,
     this.bciTransaction,
+    this.bciEvidence,
     this.outcomeCertain = true,
     this.cancelled = false,
   });
@@ -16,6 +17,7 @@ class PaymentResult {
   final String? message;
   final GetnetTransactionData? getnetTransaction;
   final BciTransactionData? bciTransaction;
+  final BciResponseEvidence? bciEvidence;
 
   /// `false` cuando la solicitud salió hacia el POS pero no llegó una
   /// respuesta final verificable. En ese caso no es seguro volver a cobrar.

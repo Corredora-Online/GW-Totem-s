@@ -37,8 +37,17 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze
       - run: flutter test
+      - name: Verify BCI serial protocol
+        if: runner.os == 'Linux'
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic windows/runner/bci_wire_protocol.cpp windows/tests/bci_wire_protocol_test.cpp -o "$RUNNER_TEMP/bci-wire-test"
+          "$RUNNER_TEMP/bci-wire-test"
       - if: runner.os == 'Linux'
         run: flutter build apk --debug --dart-define=POS_TEST_BUILD=true
+      - name: Verify Android BCI adapter
+        if: runner.os == 'Linux'
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest
       - if: runner.os == 'Windows'
         run: flutter build windows --release --dart-define=POS_TEST_BUILD=true --dart-define=APP_VERSION=test
       - if: runner.os == 'Windows'

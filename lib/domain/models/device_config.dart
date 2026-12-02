@@ -44,6 +44,7 @@ class DeviceConfig {
     this.bciPrintOnPos = true,
     this.windowsGetnetPort = '',
     this.windowsPrinterName = '',
+    this.windowsWideReceipts = false,
     this.paymentTerminalSide = PaymentTerminalSide.right,
     this.paymentTerminalVerticalPosition =
         PaymentTerminalVerticalPosition.center,
@@ -94,6 +95,7 @@ class DeviceConfig {
 
   /// Nombre exacto de la impresora térmica instalada en Windows.
   final String windowsPrinterName;
+  final bool windowsWideReceipts;
   final PaymentTerminalSide paymentTerminalSide;
   final PaymentTerminalVerticalPosition paymentTerminalVerticalPosition;
   final bool online;
@@ -136,6 +138,7 @@ class DeviceConfig {
     bool? bciPrintOnPos,
     String? windowsGetnetPort,
     String? windowsPrinterName,
+    bool? windowsWideReceipts,
     PaymentTerminalSide? paymentTerminalSide,
     PaymentTerminalVerticalPosition? paymentTerminalVerticalPosition,
     bool? online,
@@ -174,6 +177,7 @@ class DeviceConfig {
     bciPrintOnPos: bciPrintOnPos ?? this.bciPrintOnPos,
     windowsGetnetPort: windowsGetnetPort ?? this.windowsGetnetPort,
     windowsPrinterName: windowsPrinterName ?? this.windowsPrinterName,
+    windowsWideReceipts: windowsWideReceipts ?? this.windowsWideReceipts,
     paymentTerminalSide: paymentTerminalSide ?? this.paymentTerminalSide,
     paymentTerminalVerticalPosition:
         paymentTerminalVerticalPosition ?? this.paymentTerminalVerticalPosition,
@@ -213,6 +217,7 @@ class DeviceConfig {
     'bciPrintOnPos': bciPrintOnPos,
     'windowsGetnetPort': windowsGetnetPort,
     'windowsPrinterName': windowsPrinterName,
+    'windowsWideReceipts': windowsWideReceipts,
     'paymentTerminalSide': paymentTerminalSide.name,
     'paymentTerminalVerticalPosition': paymentTerminalVerticalPosition.name,
     'online': online,
@@ -307,6 +312,7 @@ class DeviceConfig {
       bciPrintOnPos: json['bciPrintOnPos'] as bool? ?? defaults.bciPrintOnPos,
       windowsGetnetPort: json['windowsGetnetPort']?.toString().trim() ?? '',
       windowsPrinterName: json['windowsPrinterName']?.toString().trim() ?? '',
+      windowsWideReceipts: json['windowsWideReceipts'] == true,
       paymentTerminalSide: enumValue(
         PaymentTerminalSide.values,
         json['paymentTerminalSide'],

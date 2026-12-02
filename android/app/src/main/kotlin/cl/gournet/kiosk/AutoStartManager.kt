@@ -11,6 +11,18 @@ import android.content.pm.PackageManager
 object AutoStartManager {
     private const val PREFERENCES = "gournet_kiosk_native"
     private const val KEY = "auto_start"
+    private const val KIOSK_MODE_ALLOWED = "kiosk_mode_allowed"
+
+    fun isKioskModeAllowed(context: Context): Boolean =
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .getBoolean(KIOSK_MODE_ALLOWED, true)
+
+    fun storeKioskModeAllowed(context: Context, allowed: Boolean) {
+        check(context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putBoolean(KIOSK_MODE_ALLOWED, allowed).commit()) {
+            "No se pudo guardar el modo kiosco"
+        }
+    }
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -32,7 +44,7 @@ object AutoStartManager {
     }
 
     fun synchronize(context: Context) {
-        val enabled = isEnabled(context)
+        val enabled = isEnabled(context) && isKioskModeAllowed(context)
         setHomeComponentEnabled(context, enabled)
         val policy = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         if (!policy.isDeviceOwnerApp(context.packageName)) return

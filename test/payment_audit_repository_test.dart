@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gournet_kiosk/data/local/payment_audit_repository.dart';
 import 'package:gournet_kiosk/domain/models/order.dart';
+import 'package:gournet_kiosk/domain/models/bci_transaction.dart';
 import 'package:gournet_kiosk/services/payment/payment_gateway.dart';
+import 'package:gournet_kiosk/services/payment/bci_wired_payment_gateway.dart';
 
 void main() {
   late Directory directory;
@@ -36,6 +38,149 @@ void main() {
     expect(duplicate.allowed, isFalse);
     expect(duplicate.message, contains('pendiente de conciliación'));
   });
+
+  test('un 557 clasificado como rechazo en una candidata anterior bloquea hasta conciliación', () async {
+    final first = await repository.begin(
+      transactionId: 'old-bci',
+      orderNumber: 19,
+      amount: 5000,
+      provider: 'bci',
+    );
+    await repository.complete(
+      first.entryId!,
+      PaymentResult(
+        approved: false,
+        authorizationCode: '',
+        bciEvidence: BciResponseEvidence.fromResponse({
+          'responseCode': 557,
+        }, expectedMetadata: 'old-bci'),
+      ),
+    );
+    final saved = (await repository.readAll()).single;
+    expect(saved['status'], 'declined');
+    expect(PaymentAuditRepository.isUnresolved(saved), isTrue);
+    expect(
+      (await repository.begin(
+        transactionId: 'new-bci',
+        orderNumber: 20,
+        amount: 5999,
+        provider: 'bci',
+      )).allowed,
+      isFalse,
+    );
+    await repository.resolveManually(first.entryId!, paymentConfirmed: false);
+    expect(
+      (await repository.begin(
+        transactionId: 'new-bci',
+        orderNumber: 20,
+        amount: 5999,
+        provider: 'bci',
+      )).allowed,
+      isTrue,
+    );
+  });
+
+  test('revalidar evidencia guardada conserva el intento y bloquea un cobro duplicado', () async {
+    const uuid = 'f38e4bc9-1bb9-438d-a284-894b642cb6ab';
+    final first = await repository.begin(
+      transactionId: uuid,
+      orderNumber: 16,
+      amount: 1000,
+      provider: 'bci',
+    );
+    await repository.complete(
+      first.entryId!,
+      PaymentResult(
+        approved: false,
+        authorizationCode: '',
+        outcomeCertain: false,
+        bciEvidence: BciResponseEvidence.fromResponse(
+          {
+            'responseCode': -1,
+            'ticketValue': '18536383871796242895',
+            'serialNumber': '1853638387',
+            'operationId': 1796242895,
+            'authorizationCode': '111902',
+            'saleAmount': 1000,
+            'commerceCode': 1000829,
+            'saleTip': 0,
+            'sharesNumber': 1,
+            'saleType': 'AFECTA',
+            'metadata': uuid,
+          },
+          expectedMetadata: uuid,
+          mismatches: ['ticket'],
+        ),
+      ),
+    );
+    final entry = (await repository.readAll()).single;
+    final result = BciWiredPaymentGateway.revalidateRecordedSale(
+      entry,
+      merchantId: '1000829',
+      saleType: 'AFECTA',
+    );
+    await repository.completeRevalidated(first.entryId!, result);
+    final saved = (await repository.readAll()).single;
+    expect(saved['status'], 'approved');
+    expect(saved['bciRevalidatedAt'], isA<String>());
+    expect(saved['manualResolution'], isNull);
+    expect((saved['bci'] as Map)['ticket'], '16');
+    expect((saved['bci'] as Map)['posTicket'], '18536383871796242895');
+    expect(
+      (await repository.begin(
+        transactionId: 'another',
+        orderNumber: 16,
+        amount: 1000,
+        provider: 'bci',
+      )).allowed,
+      isFalse,
+    );
+  });
+
+  test(
+    'persiste evidencia BCI incierta y mantiene el bloqueo financiero',
+    () async {
+      final entry = await repository.begin(
+        transactionId: 'test-bci',
+        orderNumber: 15,
+        amount: 1000,
+        provider: 'bci',
+      );
+      await repository.complete(
+        entry.entryId!,
+        PaymentResult(
+          approved: false,
+          authorizationCode: '',
+          outcomeCertain: false,
+          bciEvidence: BciResponseEvidence.fromResponse(
+            {
+              'responseCode': -1,
+              'operationId': 123,
+              'authorizationCode': 'ABC12',
+              'saleAmount': 1000,
+              'metadata': 'unexpected',
+              'saleBIN': 'forbidden',
+            },
+            expectedMetadata: 'test-bci',
+            mismatches: ['metadata'],
+          ),
+        ),
+      );
+      final saved = (await repository.readAll()).single;
+      expect(saved['status'], 'uncertain');
+      expect((saved['bciEvidence'] as Map)['operationId'], '123');
+      expect((saved['bciEvidence'] as Map).containsKey('saleBIN'), isFalse);
+      expect(
+        (await repository.begin(
+          transactionId: 'another',
+          orderNumber: 16,
+          amount: 1000,
+          provider: 'bci',
+        )).allowed,
+        isFalse,
+      );
+    },
+  );
 
   test('guarda respuesta aprobada y bloquea volver a cobrarla', () async {
     final first = await repository.begin(

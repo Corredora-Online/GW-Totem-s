@@ -145,6 +145,8 @@ void main() {
     expect((await const SunmiPrinterService().print(order)).success, isTrue);
     expect(printed!['body'], contains('PAGO BCI PAGOS APROBADO'));
     expect(printed!['body'], contains('Q4CI7Z'));
+    expect(printed!['body'], matches(RegExp(r'Operacion\s+579597')));
+    expect(printed!['body'], matches(RegExp(r'Autorizacion\s+Q4CI7Z')));
     expect(printed!['body'], isNot(contains('GETNET')));
 
     await container.read(checkoutProvider.notifier).start();

@@ -143,6 +143,8 @@ class _InMemoryPaymentAuditRepository extends PaymentAuditRepository {
     required int orderNumber,
     required int amount,
     String provider = 'getnet',
+    ({String type, String originalOperation})? bciAdjustment,
+    bool bciIntegrationTest = false,
   }) async => const PaymentAuditBeginResult.allowed('audit-entry');
 
   @override

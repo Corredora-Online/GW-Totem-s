@@ -8,6 +8,12 @@ import 'package:path_provider/path_provider.dart';
 
 class AppRelease {
   static const isTestBuild = bool.fromEnvironment('POS_TEST_BUILD');
+  static const isLocalOperationalBuild = bool.fromEnvironment(
+    'LOCAL_OPERATIONAL_BUILD',
+  );
+  static const isProductionBuild = bool.fromEnvironment('PRODUCTION_BUILD');
+  static const showSimulationControls =
+      !isLocalOperationalBuild && !isProductionBuild;
   static const version = String.fromEnvironment(
     'APP_VERSION',
     defaultValue: '1.0.0',

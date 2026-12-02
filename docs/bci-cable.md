@@ -1,13 +1,13 @@
 # BCI Pagos por cable — rama de validación
 
-No se ha publicado un release de esta integración. El transporte de hardware
-todavía requiere el kit serial oficial de BCI; el APK candidato no demuestra
-que un cobro físico funcione. No se simulan aprobaciones en el gateway BCI de
-la app. Si falta el transporte nativo, se informa que no se envió un cobro.
+Android usa USB serial y Windows usa el puerto COM del POS. Ambos transportes
+implementan el encuadre y CRC16/ARC del ejemplo oficial de BCI. Comprueba
+la conexión sin cobro desde Configuración → Operación antes de operar el POS.
+El procedimiento para el PC está en la [guía de Windows](windows.md).
 
 ## Implementado
 
-- Selección Getnet / BCI Pagos por cable / simulador en Configuración → Operación.
+- Selección Getnet o BCI Pagos por cable en Configuración → Operación.
 - MID, puerto, venta AFECTA/EXENTA y elección de impresión del voucher en el POS.
 - Solicitud SALE con monto en pesos, ticket del pedido, propina 0, una cuota y
   UUID de la transacción en metadata.
@@ -16,7 +16,7 @@ la app. Si falta el transporte nativo, se informa que no se envió un cobro.
 - Respuestas incompletas, contradictorias o agotamiento de espera quedan por
   conciliar. No hay reenvío automático de una venta.
 - Auditoría y comprobante identifican BCI; no se guardan BIN ni respuesta cruda.
-- Prueba CONNTEST sin venta y sin monto, preparada para el adaptador serial.
+- Prueba CONNTEST sin monto desde USB de Android y COM de Windows.
 - Compilación candidata aislada del actualizador de producción.
 
 ## Documentación utilizada
@@ -36,9 +36,9 @@ prueba de conexión reconoce ambos códigos y no produce un pago aprobado.
 interrumpir la espera de tarjeta. Durante una venta BCI se indica cancelar en
 el terminal y esperar su respuesta.
 
-## Pendiente del proveedor
+## Contexto de la revisión inicial
 
-La API pública delega comunicación y encuadre en MiDLL / SerialPOS / libserial.
+Antes de recibir el kit de cable, la API pública delegaba el encuadre en MiDLL / SerialPOS / libserial.
 No se encontró un paquete de descarga en las páginas facilitadas. La referencia
 al CRC16 no identifica variante, inicialización ni bytes cubiertos; no alcanza
 para sustituir la biblioteca por una implementación propia comprobada.
@@ -57,16 +57,16 @@ firmware del POS:
 
 El canal previsto es `cl.gournet.kiosk/bci`, independiente de Getnet:
 
-- `sale`: `{request: JSON, port: string}` → `{code, delivered, response, message}`.
+- `sale`: `{request: JSON, fields: map, port: string}` → `{code, delivered, response, message, port}`.
 - `probe`: mismo contrato, solamente CONNTEST, sin iniciar una venta.
 - `listPorts`: lista de puertos detectados, sin lista fija de modelos.
 
 `code = 0` significa transporte completo, no aprobación financiera. La respuesta
 JSON decide el resultado. `delivered = false` solo se debe informar cuando el
 adaptador puede demostrar que la solicitud no salió al POS. Ante duda se debe
-conservar el resultado incierto. No hay adaptador serial nativo BCI implementado
-ni biblioteca incluida en esta rama: debe completarse con el kit confirmado,
-sin reutilizar el transporte Getnet ni adivinar el checksum BCI.
+conservar el resultado incierto. En producción se habilitan ventas y se
+mantienen deshabilitados los comandos de certificación. Los casos 12 y 14
+quedan pendientes de confirmación por BCI.
 
 ## APK candidato y ADB
 

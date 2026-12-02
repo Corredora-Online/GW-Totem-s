@@ -15,9 +15,8 @@
 #include <thread>
 #include <vector>
 
-// Flutter method channels for the Windows COM POS, ESC/POS printer and window.
-// The bank protocol is signed and verified in Dart; this class transports the
-// exact bytes to and from the configured Windows devices.
+// Flutter channels for the Windows COM terminals, ESC/POS printer and window.
+// Dart validates payment results before they reach checkout.
 class WindowsHardwareBridge {
  public:
   static constexpr UINT kDispatchMessage = WM_APP + 77;
@@ -31,21 +30,27 @@ class WindowsHardwareBridge {
 
   void DispatchPending();
   bool kiosk_enabled() const { return kiosk_enabled_; }
+  bool payment_active() const { return sale_active_.load(); }
 
  private:
   void RegisterChannels(flutter::FlutterEngine* engine);
   void SetFullscreen(bool enabled);
+  flutter::EncodableMap KioskModeStatus() const;
   void PostUi(std::function<void()> callback);
   void RunSale(std::string payload, std::string requested_port,
                std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
   HWND window_;
   bool kiosk_enabled_ = false;
+  bool kiosk_requested_ = false;
+  bool kiosk_mode_allowed_ = true;
   DWORD original_style_ = 0;
   RECT original_rect_{};
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       payment_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      bci_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       printer_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>

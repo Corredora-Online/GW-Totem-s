@@ -9,14 +9,21 @@ import '../../core/formatting/money.dart';
 import '../../core/security/admin_pin.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/remote/gournet_branches_repository.dart';
+import '../../data/local/payment_audit_repository.dart';
 import '../../domain/models/branch.dart';
 import '../../domain/models/device_config.dart';
+import '../../domain/models/order.dart';
 import '../../services/kiosk/kiosk_service.dart';
+import '../../services/payment/bci_wired_payment_gateway.dart';
+import '../../services/payment/bci_integration_sale.dart';
+import '../../services/printer/sunmi_printer_service.dart';
+import '../../services/updates/release_updater.dart';
 import '../../state/app_providers.dart';
 import '../../state/device_config_controller.dart';
 import '../../state/session/session_reset.dart';
 import 'update_settings.dart';
 import 'bci_pos_settings.dart';
+import 'bci_sale_test_dialog.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -45,6 +52,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   late final TextEditingController _catalogVersion;
   late final TextEditingController _windowsGetnetPort;
   late final TextEditingController _windowsPrinterName;
+  late bool _windowsWideReceipts;
   late String _paymentProvider;
   late final TextEditingController _bciMerchantId;
   late final TextEditingController _bciPort;
@@ -71,6 +79,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _showApiKey = false;
   String? _branchError;
   KioskStatus? _kioskStatus;
+  bool _updatingKioskMode = false;
   List<String> _windowsPrinters = const [];
   bool _loadingPrinters = false;
   bool _testingPrinter = false;
@@ -107,6 +116,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _windowsPrinterName = TextEditingController(
       text: config.windowsPrinterName,
     );
+    _windowsWideReceipts = config.windowsWideReceipts;
     _paymentProvider =
         const {
           'getnet_usb',
@@ -279,6 +289,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       bciPrintOnPos: _bciPrintOnPos,
       windowsGetnetPort: _windowsGetnetPort.text.trim().toUpperCase(),
       windowsPrinterName: _windowsPrinterName.text.trim(),
+      windowsWideReceipts: _windowsWideReceipts,
       paymentTerminalSide: _paymentTerminalSide,
       paymentTerminalVerticalPosition: _paymentTerminalVerticalPosition,
       operatingMode: _operatingMode,
@@ -333,32 +344,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  Future<void> _testWindowsPrinter() async {
+  Future<void> _testPrinter() async {
     final name = _windowsPrinterName.text.trim();
-    if (name.isEmpty) {
+    if (Platform.isWindows && name.isEmpty) {
       _message('Selecciona una impresora antes de probar.', error: true);
       return;
     }
     setState(() => _testingPrinter = true);
     try {
-      final result = await _printerChannel.invokeMapMethod<String, dynamic>(
-        'printReceipt',
-        {
-          'printerName': name,
-          'header': 'GOUR-NET',
-          'orderNumber': 'PRUEBA',
-          'body': 'Prueba de impresora Windows\nSin venta ni cobro\n',
-          'footer': 'Comprueba que salio este papel',
-        },
-      );
+      final result =
+          await SunmiPrinterService(
+            restaurantName: 'PRUEBA DE IMPRESION',
+            windowsPrinterName: name,
+            windowsWideReceipts: _windowsWideReceipts,
+          ).print(
+            Order(
+              uuid: 'printer-test',
+              number: 0,
+              type: OrderType.eatIn,
+              items: const [],
+              paymentStatus: PaymentStatus.pending,
+              dteStatus: DteStatus.pending,
+              syncStatus: SyncStatus.pending,
+              createdAt: DateTime.now(),
+              paymentReference: '',
+            ),
+          );
       if (mounted) {
         _message(
-          result?['message']?.toString() ?? 'Sin respuesta de la impresora.',
-          error: result?['success'] != true,
+          result.message ?? 'Sin respuesta de la impresora.',
+          error: !result.success,
         );
       }
-    } on PlatformException catch (error) {
-      if (mounted) _message(error.message ?? error.code, error: true);
     } finally {
       if (mounted) setState(() => _testingPrinter = false);
     }
@@ -367,6 +384,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _refreshKioskStatus() async {
     final status = await KioskService.getStatus();
     if (mounted) setState(() => _kioskStatus = status);
+  }
+
+  Future<void> _setKioskMode(bool enabled) async {
+    setState(() => _updatingKioskMode = true);
+    try {
+      final status = await KioskService.setModeAllowed(enabled);
+      if (mounted) setState(() => _kioskStatus = status);
+    } on PlatformException catch (error) {
+      await _refreshKioskStatus();
+      if (mounted) {
+        _message(
+          error.message ?? 'No se pudo cambiar el modo kiosco.',
+          error: true,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _updatingKioskMode = false);
+    }
   }
 
   Future<void> _requestExit() async {
@@ -378,11 +413,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           color: AppColors.error,
           size: 38,
         ),
-        title: const Text('¿Salir del modo kiosco?'),
-        content: const Text(
-          'Android quedará disponible temporalmente para mantenimiento. '
-          'Cuando vuelvas a abrir Gour-net Kiosk, el dispositivo se bloqueará '
-          'automáticamente otra vez.',
+        title: const Text('¿Salir de la aplicación?'),
+        content: Text(
+          _kioskStatus?.modeAllowed == false
+              ? 'Gour-net se cerrará.'
+              : 'Al abrir Gour-net, se aplicará nuevamente el modo kiosco.',
         ),
         actions: [
           TextButton(
@@ -412,7 +447,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } on MissingPluginException {
       if (mounted) {
         _message(
-          'La salida administrativa sólo está disponible en Android.',
+          'La salida administrativa no está disponible en este equipo.',
           error: true,
         );
       }
@@ -785,7 +820,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ),
     _Section(
       title: 'Modo del sistema',
-      subtitle: 'Parámetros operativos y simuladores de hardware.',
+      subtitle: 'Conectividad y proveedor de pago del tótem.',
       icon: Icons.settings_suggest_rounded,
       child: Column(
         children: [
@@ -807,7 +842,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const _ControlLabel('Proveedor de pago'),
           DropdownButtonFormField<String>(
             key: const Key('payment-provider-select'),
-            initialValue: _paymentProvider,
+            initialValue:
+                !AppRelease.showSimulationControls &&
+                    _paymentProvider == 'simulator'
+                ? null
+                : _paymentProvider,
+            validator: (value) =>
+                value == null ? 'Selecciona el proveedor de pago.' : null,
             decoration: const InputDecoration(
               labelText: 'POS con el que trabajará el tótem',
             ),
@@ -817,10 +858,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 value: 'bci_wired',
                 child: Text('BCI Pagos · por cable'),
               ),
-              DropdownMenuItem(
-                value: 'simulator',
-                child: Text('Simulador de pruebas'),
-              ),
+              if (AppRelease.showSimulationControls)
+                DropdownMenuItem(
+                  value: 'simulator',
+                  child: Text('Simulador de pruebas'),
+                ),
             ],
             onChanged: (value) {
               if (value != null) setState(() => _paymentProvider = value);
@@ -839,6 +881,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   setState(() => _bciPrintOnPos = value),
             ),
           ],
+          if (Platform.isAndroid && AppRelease.isTestBuild)
+            OutlinedButton.icon(
+              onPressed: _testingPrinter ? null : _testPrinter,
+              icon: const Icon(Icons.print_rounded),
+              label: const Text('Imprimir prueba sin cobro'),
+            ),
           if (Platform.isWindows) ...[
             const SizedBox(height: 8),
             if (_paymentProvider == 'getnet_usb')
@@ -891,9 +939,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ],
             ),
+            SwitchListTile.adaptive(
+              title: const Text('Comprobante de 48 columnas'),
+              subtitle: const Text(
+                'Actívalo si la impresora admite 48 columnas. Comprueba el ancho con la impresión de prueba.',
+              ),
+              value: _windowsWideReceipts,
+              onChanged: (value) =>
+                  setState(() => _windowsWideReceipts = value),
+            ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
-              onPressed: _testingPrinter ? null : _testWindowsPrinter,
+              onPressed: _testingPrinter ? null : _testPrinter,
               icon: const Icon(Icons.print_rounded),
               label: const Text('Imprimir prueba'),
             ),
@@ -906,43 +963,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ],
       ),
     ),
-    _Section(
-      title: 'Diagnóstico',
-      subtitle: 'Permite simular respuestas para pruebas del flujo.',
-      icon: Icons.science_outlined,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const _ControlLabel('Resultado del pago'),
-          _segmented<MockPaymentOutcome>(
-            value: _paymentOutcome,
-            values: const [
-              (MockPaymentOutcome.approved, 'Aprobado'),
-              (MockPaymentOutcome.declined, 'Rechazado'),
-            ],
-            onChanged: (value) => setState(() => _paymentOutcome = value),
-          ),
-          const _ControlLabel('Estado de impresora'),
-          _segmented<MockPrinterState>(
-            value: _printerState,
-            values: const [
-              (MockPrinterState.ready, 'Lista'),
-              (MockPrinterState.noPaper, 'Sin papel'),
-            ],
-            onChanged: (value) => setState(() => _printerState = value),
-          ),
-          const _ControlLabel('Emisión DTE'),
-          _segmented<MockDteOutcome>(
-            value: _dteOutcome,
-            values: const [
-              (MockDteOutcome.success, 'Correcta'),
-              (MockDteOutcome.error, 'Error'),
-            ],
-            onChanged: (value) => setState(() => _dteOutcome = value),
-          ),
-        ],
+    if (AppRelease.showSimulationControls)
+      _Section(
+        title: 'Diagnóstico',
+        subtitle: 'Permite simular respuestas para pruebas del flujo.',
+        icon: Icons.science_outlined,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const _ControlLabel('Resultado del pago'),
+            _segmented<MockPaymentOutcome>(
+              value: _paymentOutcome,
+              values: const [
+                (MockPaymentOutcome.approved, 'Aprobado'),
+                (MockPaymentOutcome.declined, 'Rechazado'),
+              ],
+              onChanged: (value) => setState(() => _paymentOutcome = value),
+            ),
+            const _ControlLabel('Estado de impresora'),
+            _segmented<MockPrinterState>(
+              value: _printerState,
+              values: const [
+                (MockPrinterState.ready, 'Lista'),
+                (MockPrinterState.noPaper, 'Sin papel'),
+              ],
+              onChanged: (value) => setState(() => _printerState = value),
+            ),
+            const _ControlLabel('Emisión DTE'),
+            _segmented<MockDteOutcome>(
+              value: _dteOutcome,
+              values: const [
+                (MockDteOutcome.success, 'Correcta'),
+                (MockDteOutcome.error, 'Error'),
+              ],
+              onChanged: (value) => setState(() => _dteOutcome = value),
+            ),
+          ],
+        ),
       ),
-    ),
     _Section(
       title: 'Ubicación del terminal de pago',
       subtitle: 'El indicador de la pantalla apuntará hacia la posición física del POS.',
@@ -1008,11 +1066,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ),
     _Section(
       title: 'Modo kiosco del dispositivo',
-      subtitle: 'Impide abrir otras aplicaciones, Inicio, recientes, ajustes y notificaciones.',
+      subtitle: Platform.isWindows
+          ? 'Controla la pantalla completa de Gour-net en Windows.'
+          : 'Impide abrir otras aplicaciones, Inicio, recientes, ajustes y notificaciones.',
       icon: Icons.phonelink_lock_rounded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_kioskStatus?.modeAllowed != null)
+            SwitchListTile.adaptive(
+              key: const Key('kiosk-mode-switch'),
+              title: const Text('Activar modo kiosco'),
+              subtitle: Text(
+                Platform.isWindows
+                    ? 'Al desactivarlo, puedes minimizar y cerrar la ventana. El cambio se guarda al instante.'
+                    : 'Al desactivarlo, se liberan Inicio, recientes, notificaciones y los ajustes de Android. El cambio se guarda al instante.',
+              ),
+              value: _kioskStatus!.modeAllowed!,
+              onChanged: _updatingKioskMode ? null : _setKioskMode,
+            ),
           if (_kioskStatus == null)
             const Center(child: CircularProgressIndicator())
           else if (Platform.isWindows) ...[
@@ -1040,7 +1112,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ],
           const SizedBox(height: 18),
           OutlinedButton.icon(
-            onPressed: _refreshKioskStatus,
+            onPressed: _updatingKioskMode ? null : _refreshKioskStatus,
             icon: const Icon(Icons.refresh_rounded),
             label: const Text('ACTUALIZAR ESTADO'),
           ),
@@ -1051,19 +1123,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               backgroundColor: AppColors.error,
               minimumSize: const Size.fromHeight(58),
             ),
-            onPressed: _requestExit,
+            onPressed: _updatingKioskMode ? null : _requestExit,
             icon: const Icon(Icons.logout_rounded),
             label: const Text('SALIR DE LA APP'),
           ),
-          const SizedBox(height: 10),
-          const Text(
-            'Sólo para mantenimiento. La app volverá a bloquear el equipo al abrirse.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: AppColors.textSecondary,
-              fontWeight: FontWeight.w700,
+          if (_kioskStatus?.modeAllowed != false) ...[
+            const SizedBox(height: 10),
+            const Text(
+              'Desactiva el modo kiosco para abrir Gour-net sin aplicar el bloqueo.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.textSecondary),
             ),
-          ),
+          ],
         ],
       ),
     ),
@@ -1294,21 +1365,72 @@ class _PaymentAuditSectionState extends ConsumerState<_PaymentAuditSection> {
     _entries = ref.read(paymentAuditRepositoryProvider).readAll();
   }
 
+  Future<void> _revalidateBci(Map<String, dynamic> entry) async {
+    final config = ref.read(deviceConfigProvider);
+    final result = BciWiredPaymentGateway.revalidateRecordedSale(
+      entry,
+      merchantId: config.bciMerchantId,
+      saleType: config.bciSaleType,
+    );
+    if (result.approved) {
+      await ref
+          .read(paymentAuditRepositoryProvider)
+          .completeRevalidated(entry['entryId'].toString(), result);
+      if (mounted) setState(_reload);
+    } else if (!result.outcomeCertain && entry['status'] == 'declined') {
+      // Correct a previously overconfident classification without a new sale.
+      await ref
+          .read(paymentAuditRepositoryProvider)
+          .complete(entry['entryId'].toString(), result);
+      if (mounted) setState(_reload);
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => BciSaleTestDialog(
+        gateway: BciWiredPaymentGateway(merchantId: config.bciMerchantId),
+        amount: entry['amount'] as int,
+        initialResult: BciIntegrationSaleResult(
+          ticket: entry['orderNumber'] as int,
+          payment: result,
+          message: result.approved
+              ? 'Respuesta guardada revalidada. No se envió un nuevo cobro.'
+              : 'El registro conserva su bloqueo. No se envió un nuevo cobro.',
+        ),
+      ),
+    );
+  }
+
   Future<void> _resolve(
     Map<String, dynamic> entry, {
     required bool paymentConfirmed,
   }) async {
     final orderNumber = entry['orderNumber'];
+    final adjustment = entry['bciAdjustment'];
+    final provider = entry['provider'] == 'bci'
+        ? 'BCI Pagos'
+        : entry['provider'] == 'simulator'
+        ? 'el simulador'
+        : 'Getnet';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(
-          paymentConfirmed ? '¿Cobro confirmado?' : '¿Confirmar que no cobró?',
+          adjustment != null
+              ? paymentConfirmed
+                    ? '¿Ajuste confirmado?'
+                    : '¿Confirmar que no se ejecutó el ajuste?'
+              : paymentConfirmed
+              ? '¿Cobro confirmado?'
+              : '¿Confirmar que no cobró?',
         ),
         content: Text(
-          paymentConfirmed
-              ? 'Usa esta opción sólo después de comprobar en Getnet que el pedido #$orderNumber fue cobrado. El pedido deberá revisarse manualmente.'
-              : 'Usa esta opción sólo después de comprobar en Getnet que el pedido #$orderNumber no produjo ningún cobro. Esto habilitará nuevas ventas.',
+          adjustment != null
+              ? 'Comprueba en BCI Pagos el ajuste #$orderNumber de la operación ${entry['bciOriginalOperation']} y registra el resultado observado.'
+              : paymentConfirmed
+              ? 'Usa esta opción sólo después de comprobar en $provider que el pedido #$orderNumber fue cobrado. El pedido deberá revisarse manualmente.'
+              : 'Usa esta opción sólo después de comprobar en $provider que el pedido #$orderNumber no produjo ningún cobro. Esto habilitará nuevas ventas.',
         ),
         actions: [
           TextButton(
@@ -1331,12 +1453,6 @@ class _PaymentAuditSectionState extends ConsumerState<_PaymentAuditSection> {
         );
     if (mounted) setState(_reload);
   }
-
-  bool _isUnresolved(String status) => const {
-    'processing',
-    'cancellationRequested',
-    'uncertain',
-  }.contains(status);
 
   String _statusLabel(String status) => switch (status) {
     'processing' => 'EN PROCESO',
@@ -1373,7 +1489,7 @@ class _PaymentAuditSectionState extends ConsumerState<_PaymentAuditSection> {
             .where((entry) => entry['status'] == 'approved')
             .length;
         final unresolved = entries
-            .where((entry) => _isUnresolved('${entry['status']}'))
+            .where(PaymentAuditRepository.isUnresolved)
             .length;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1397,7 +1513,7 @@ class _PaymentAuditSectionState extends ConsumerState<_PaymentAuditSection> {
             for (final entry in entries.take(10)) ...[
               const Divider(),
               Text(
-                'Pedido #${entry['orderNumber']} · ${formatClp((entry['amount'] as num?)?.toInt() ?? 0)}',
+                "${entry['bciAdjustment'] ?? 'Pedido'} #${entry['orderNumber']} · ${formatClp((entry['amount'] as num?)?.toInt() ?? 0)}",
                 style: const TextStyle(fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),
@@ -1409,14 +1525,25 @@ class _PaymentAuditSectionState extends ConsumerState<_PaymentAuditSection> {
                     : 'POS: Getnet',
               ),
               Text(
-                _statusLabel('${entry['status']}'),
+                PaymentAuditRepository.isUnresolved(entry) &&
+                        entry['status'] == 'declined'
+                    ? 'POR CONCILIAR (RESPUESTA NO DEFINITIVA)'
+                    : _statusLabel('${entry['status']}'),
                 style: TextStyle(
-                  color: _isUnresolved('${entry['status']}')
+                  color: PaymentAuditRepository.isUnresolved(entry)
                       ? AppColors.error
                       : AppColors.textSecondary,
                   fontWeight: FontWeight.w800,
                 ),
               ),
+              if (entry['bciOriginalOperation'] != null)
+                Text('Operación original BCI ${entry['bciOriginalOperation']}'),
+              if (entry['manualResolution'] != null)
+                const Text(
+                  'Conciliado manualmente por confirmación del operador',
+                ),
+              if (entry['bciRevalidatedAt'] != null)
+                const Text('Respuesta BCI guardada revalidada sin nuevo cobro'),
               if ((entry['getnet'] as Map?)?['operationId']
                       ?.toString()
                       .isNotEmpty ==
@@ -1428,19 +1555,36 @@ class _PaymentAuditSectionState extends ConsumerState<_PaymentAuditSection> {
                 '${entry['startedAt'] ?? ''}',
                 style: const TextStyle(color: AppColors.textSecondary),
               ),
-              if (_isUnresolved('${entry['status']}')) ...[
+              if (PaymentAuditRepository.isUnresolved(entry)) ...[
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 10,
                   runSpacing: 8,
                   children: [
+                    if (AppRelease.isTestBuild &&
+                        entry['provider'] == 'bci' &&
+                        entry['bciAdjustment'] == null &&
+                        entry['bciEvidence'] is Map &&
+                        {'uncertain', 'declined'}.contains(entry['status']))
+                      OutlinedButton(
+                        onPressed: () => _revalidateBci(entry),
+                        child: const Text('REVALIDAR RESPUESTA SIN COBRO'),
+                      ),
                     OutlinedButton(
                       onPressed: () => _resolve(entry, paymentConfirmed: false),
-                      child: const Text('CONFIRMAR SIN COBRO'),
+                      child: Text(
+                        entry['bciAdjustment'] == null
+                            ? 'CONFIRMAR SIN COBRO'
+                            : 'AJUSTE NO EJECUTADO',
+                      ),
                     ),
                     FilledButton(
                       onPressed: () => _resolve(entry, paymentConfirmed: true),
-                      child: const Text('COBRO CONFIRMADO'),
+                      child: Text(
+                        entry['bciAdjustment'] == null
+                            ? 'COBRO CONFIRMADO'
+                            : 'AJUSTE CONFIRMADO',
+                      ),
                     ),
                   ],
                 ),

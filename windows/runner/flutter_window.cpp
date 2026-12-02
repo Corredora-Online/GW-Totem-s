@@ -70,9 +70,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     if (message == WM_SYSCOMMAND &&
         ((wparam & 0xFFF0) == SC_SCREENSAVE ||
          (wparam & 0xFFF0) == SC_MONITORPOWER)) return 0;
-    if (message == WM_CLOSE ||
-        (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_CLOSE)) return 0;
   }
+  if (hardware_bridge_ &&
+      (hardware_bridge_->kiosk_enabled() || hardware_bridge_->payment_active()) &&
+      (message == WM_CLOSE ||
+       (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_CLOSE))) return 0;
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

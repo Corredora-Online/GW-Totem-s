@@ -66,14 +66,33 @@ void main() {
       ),
     );
 
-    final result = await const SunmiPrinterService(windowsPrinterName: 'POS-80')
-        .print(order);
+    final result = await const SunmiPrinterService(
+      windowsPrinterName: 'POS-80',
+      windowsWideReceipts: true,
+    ).print(order);
 
     expect(result.success, isTrue);
     expect(captured?.method, 'printReceipt');
     final arguments = captured?.arguments as Map<Object?, Object?>;
     expect(arguments['orderNumber'], '0');
     expect(arguments['printerName'], 'POS-80');
+    expect(arguments['windowsWideReceipts'], isTrue);
+    final body = (arguments['body'] as String).split('\n');
+    final body48 = (arguments['body48'] as String).split('\n');
+    expect(body.first, '=' * 42);
+    expect(body48.first, '=' * 48);
+    expect(
+      body48.firstWhere((line) => line.startsWith('TOTAL')),
+      'TOTAL${' ' * 37}\$2.500',
+    );
+    expect(
+      body48.firstWhere((line) => line.contains('COMPROBANTE DE PEDIDO')),
+      '${' ' * 13}COMPROBANTE DE PEDIDO',
+    );
+    expect(
+      body48.firstWhere((line) => line.startsWith('Autorizacion')),
+      'Autorizacion${' ' * 30}ABC123',
+    );
     expect(arguments['body'].toString(), contains('COMPROBANTE DE PEDIDO'));
     expect(arguments['body'].toString(), contains('DOCUMENTO NO TRIBUTARIO'));
     expect(arguments['body'].toString(), isNot(contains('NO ES BOLETA')));

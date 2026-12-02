@@ -8,13 +8,14 @@ class SunmiPrinterService implements PrinterService {
   const SunmiPrinterService({
     this.restaurantName = 'GOUR-NET',
     this.windowsPrinterName = '',
+    this.windowsWideReceipts = false,
   });
 
   final String restaurantName;
   final String windowsPrinterName;
+  final bool windowsWideReceipts;
 
   static const _channel = MethodChannel('cl.gournet.kiosk/printer');
-  static const _lineWidth = 42;
 
   @override
   Future<PrintResult> print(Order order) async {
@@ -24,8 +25,10 @@ class SunmiPrinterService implements PrinterService {
         {
           'header': restaurantName,
           'printerName': windowsPrinterName,
+          'windowsWideReceipts': windowsWideReceipts,
           'orderNumber': order.number.toString(),
-          'body': _buildBody(order),
+          'body': _buildBody(order, 42),
+          'body48': _buildBody(order, 48),
           'footer':
               'NO VALIDO COMO DOCUMENTO TRIBUTARIO\nGracias por tu compra',
         },
@@ -44,19 +47,39 @@ class SunmiPrinterService implements PrinterService {
     }
   }
 
-  String _buildBody(Order order) {
+  String _buildBody(Order order, int lineWidth) {
+    String row(String left, String right) {
+      final safeLeft = left.length > lineWidth
+          ? left.substring(0, lineWidth)
+          : left;
+      final available = (lineWidth - safeLeft.length - right.length).clamp(
+        1,
+        lineWidth,
+      );
+      return '$safeLeft${' ' * available}$right';
+    }
+
+    String center(String value) {
+      final left = ((lineWidth - value.length) ~/ 2).clamp(0, lineWidth);
+      return '${' ' * left}$value';
+    }
+
+    void writeIfPresent(StringBuffer buffer, String label, String value) {
+      if (value.trim().isNotEmpty) buffer.writeln(row(label, value.trim()));
+    }
+
     final buffer = StringBuffer()
-      ..writeln('=' * _lineWidth)
-      ..writeln(_center('COMPROBANTE DE PEDIDO'))
-      ..writeln('=' * _lineWidth)
+      ..writeln('=' * lineWidth)
+      ..writeln(center('COMPROBANTE DE PEDIDO'))
+      ..writeln('=' * lineWidth)
       ..writeln(
-        _row(
+        row(
           'Tipo',
           order.type == OrderType.takeAway ? 'Para llevar' : 'Comer aqui',
         ),
       )
-      ..writeln(_row('Fecha', _formatDate(order.createdAt)))
-      ..writeln('-' * _lineWidth);
+      ..writeln(row('Fecha', _formatDate(order.createdAt)))
+      ..writeln('-' * lineWidth);
 
     for (final item in order.items) {
       buffer.writeln('${item.quantity} x ${item.product.name}');
@@ -65,15 +88,15 @@ class SunmiPrinterService implements PrinterService {
           '  ${item.modifiers.map((item) => item.optionName).join(', ')}',
         );
       }
-      buffer.writeln(_row('', formatClp(item.total)));
+      buffer.writeln(row('', formatClp(item.total)));
     }
 
     buffer
-      ..writeln('-' * _lineWidth)
-      ..writeln(_row('TOTAL', formatClp(order.total)))
-      ..writeln('-' * _lineWidth)
+      ..writeln('-' * lineWidth)
+      ..writeln(row('TOTAL', formatClp(order.total)))
+      ..writeln('-' * lineWidth)
       ..writeln(
-        _center(
+        center(
           order.total == 0
               ? 'PEDIDO SIN COBRO'
               : order.bciTransaction != null
@@ -84,41 +107,38 @@ class SunmiPrinterService implements PrinterService {
     final getnet = order.getnetTransaction;
     final bci = order.bciTransaction;
     if (order.total != 0 && bci != null) {
-      _writeIfPresent(buffer, 'Comercio', bci.commerceCode);
-      _writeIfPresent(buffer, 'Terminal', bci.terminalId);
-      _writeIfPresent(buffer, 'Serie POS', bci.serialNumber);
-      _writeIfPresent(buffer, 'Operacion', bci.operationId);
-      _writeIfPresent(buffer, 'Autorizacion', bci.authorizationCode);
-      _writeIfPresent(buffer, 'Ticket', bci.ticket);
-      _writeIfPresent(buffer, 'Tarjeta', bci.cardType);
-      buffer.writeln(_row('Monto POS', formatClp(bci.amount)));
+      writeIfPresent(buffer, 'Comercio', bci.commerceCode);
+      writeIfPresent(buffer, 'Terminal', bci.terminalId);
+      writeIfPresent(buffer, 'Serie POS', bci.serialNumber);
+      writeIfPresent(buffer, 'Operacion', bci.operationId);
+      writeIfPresent(buffer, 'Autorizacion', bci.authorizationCode);
+      writeIfPresent(buffer, 'Ticket', bci.ticket);
+      writeIfPresent(buffer, 'Ticket POS', bci.posTicket);
+      writeIfPresent(buffer, 'Tarjeta', bci.cardType);
+      buffer.writeln(row('Monto POS', formatClp(bci.amount)));
     } else if (order.total != 0 && getnet != null) {
-      _writeIfPresent(
+      writeIfPresent(
         buffer,
         'Respuesta',
         '${getnet.responseCode} ${getnet.responseMessage}',
       );
-      _writeIfPresent(buffer, 'Comercio', getnet.commerceCode);
-      _writeIfPresent(buffer, 'Terminal', getnet.terminalId);
-      _writeIfPresent(buffer, 'Operacion', getnet.operationId);
-      _writeIfPresent(buffer, 'Autorizacion', getnet.authorizationCode);
-      _writeIfPresent(buffer, 'Ticket', getnet.ticket);
-      _writeIfPresent(buffer, 'Tarjeta', _cardDescription(getnet));
-      _writeIfPresent(buffer, 'Fecha POS', getnet.transactionDate);
+      writeIfPresent(buffer, 'Comercio', getnet.commerceCode);
+      writeIfPresent(buffer, 'Terminal', getnet.terminalId);
+      writeIfPresent(buffer, 'Operacion', getnet.operationId);
+      writeIfPresent(buffer, 'Autorizacion', getnet.authorizationCode);
+      writeIfPresent(buffer, 'Ticket', getnet.ticket);
+      writeIfPresent(buffer, 'Tarjeta', _cardDescription(getnet));
+      writeIfPresent(buffer, 'Fecha POS', getnet.transactionDate);
       if (getnet.amount > 0) {
-        buffer.writeln(_row('Monto POS', formatClp(getnet.amount)));
+        buffer.writeln(row('Monto POS', formatClp(getnet.amount)));
       }
     } else if (order.total != 0) {
-      buffer.writeln(_row('Referencia', order.paymentReference));
+      buffer.writeln(row('Referencia', order.paymentReference));
     }
     buffer
-      ..writeln('-' * _lineWidth)
-      ..writeln(_center('DOCUMENTO NO TRIBUTARIO'));
+      ..writeln('-' * lineWidth)
+      ..writeln(center('DOCUMENTO NO TRIBUTARIO'));
     return buffer.toString();
-  }
-
-  void _writeIfPresent(StringBuffer buffer, String label, String value) {
-    if (value.trim().isNotEmpty) buffer.writeln(_row(label, value.trim()));
   }
 
   String _cardDescription(GetnetTransactionData data) {
@@ -128,22 +148,6 @@ class SunmiPrinterService implements PrinterService {
       if (data.last4Digits.isNotEmpty) '**** ${data.last4Digits}',
     ];
     return parts.join(' ');
-  }
-
-  String _row(String left, String right) {
-    final safeLeft = left.length > _lineWidth
-        ? left.substring(0, _lineWidth)
-        : left;
-    final available = (_lineWidth - safeLeft.length - right.length).clamp(
-      1,
-      _lineWidth,
-    );
-    return '$safeLeft${' ' * available}$right';
-  }
-
-  String _center(String value) {
-    final left = ((_lineWidth - value.length) / 2).floor().clamp(0, _lineWidth);
-    return '${' ' * left}$value';
   }
 
   String _formatDate(DateTime date) {

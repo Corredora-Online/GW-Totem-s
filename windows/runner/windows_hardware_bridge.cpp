@@ -1,5 +1,6 @@
 #include "windows_hardware_bridge.h"
 #include "windows_update_http.h"
+#include "windows_bci_serial.h"
 
 #include <flutter/standard_method_codec.h>
 #include <devguid.h>
@@ -23,13 +24,50 @@ using Value = flutter::EncodableValue;
 using Map = flutter::EncodableMap;
 using Result = flutter::MethodResult<Value>;
 
-std::string Argument(const Value* arguments, const char* name) {
+const Value* Field(const Value* arguments, const char* name) {
   const auto* map = arguments ? std::get_if<Map>(arguments) : nullptr;
-  if (!map) return {};
+  if (!map) return nullptr;
   const auto found = map->find(Value(name));
-  if (found == map->end()) return {};
-  const auto* value = std::get_if<std::string>(&found->second);
+  return found == map->end() ? nullptr : &found->second;
+}
+
+std::string Argument(const Value* arguments, const char* name) {
+  const auto* field = Field(arguments, name);
+  const auto* value = field ? std::get_if<std::string>(field) : nullptr;
   return value ? *value : std::string();
+}
+
+int64_t IntegerArgument(const Value* arguments, const char* name) {
+  const auto* value = Field(arguments, name);
+  if (value) {
+    if (const auto* v = std::get_if<int32_t>(value)) return *v;
+    if (const auto* v = std::get_if<int64_t>(value)) return *v;
+  }
+  return -1;
+}
+
+Map BciResult(const bci::Response& reply) {
+  return {{Value("code"), Value(reply.code)},
+          {Value("delivered"), Value(reply.delivered)},
+          {Value("message"), Value(reply.message)},
+          {Value("response"), Value(reply.json)},
+          {Value("port"), Value(reply.port)}};
+}
+
+constexpr wchar_t kKioskPreferenceKey[] = L"Software\\GournetKiosk";
+constexpr wchar_t kKioskModeAllowed[] = L"KioskModeAllowed";
+
+bool LoadKioskModeAllowed() {
+  DWORD value = 1;
+  DWORD bytes = static_cast<DWORD>(sizeof(value));
+  return RegGetValueW(HKEY_CURRENT_USER, kKioskPreferenceKey, kKioskModeAllowed,
+                      RRF_RT_REG_DWORD, nullptr, &value, &bytes) != ERROR_SUCCESS || value != 0;
+}
+
+bool StoreKioskModeAllowed(bool allowed) {
+  const DWORD value = allowed ? 1 : 0;
+  return RegSetKeyValueW(HKEY_CURRENT_USER, kKioskPreferenceKey, kKioskModeAllowed,
+                          REG_DWORD, &value, static_cast<DWORD>(sizeof(value))) == ERROR_SUCCESS;
 }
 
 Map SaleResult(const std::string& response, bool delivered,
@@ -294,7 +332,10 @@ Map PrintReceipt(const Value* args) {
   }
   const std::string header = Argument(args, "header");
   const std::string number = Argument(args, "orderNumber");
-  const std::string body = Argument(args, "body");
+  const Value* width = Field(args, "windowsWideReceipts");
+  const bool* wide = width ? std::get_if<bool>(width) : nullptr;
+  const std::string body48 = wide && *wide ? Argument(args, "body48") : std::string();
+  const std::string body = body48.empty() ? Argument(args, "body") : body48;
   const std::string footer = Argument(args, "footer");
   // ESC/POS, code page 850. Queue the entire receipt as one RAW spool job.
   std::string bytes("\x1B\x40\x1B\x74\x02\x1B\x61\x01", 8);
@@ -332,7 +373,7 @@ Map PrintReceipt(const Value* args) {
 
 WindowsHardwareBridge::WindowsHardwareBridge(flutter::FlutterEngine* engine,
                                              HWND window)
-    : window_(window) {
+    : window_(window), kiosk_mode_allowed_(LoadKioskModeAllowed()) {
   RegisterChannels(engine);
 }
 
@@ -467,6 +508,58 @@ void WindowsHardwareBridge::RegisterChannels(flutter::FlutterEngine* engine) {
         }
       });
 
+  bci_channel_ = std::make_unique<flutter::MethodChannel<Value>>(
+      engine->messenger(), "cl.gournet.kiosk/bci", codec);
+  bci_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<Value>& call,
+             std::unique_ptr<Result> result) {
+        const auto& method = call.method_name();
+        if (method == "listPorts") {
+          flutter::EncodableList names;
+          for (const auto& port : bci::ListComPorts()) names.emplace_back(port);
+          result->Success(Value(std::move(names)));
+          return;
+        }
+        if (method != "sale" && method != "probe") {
+          result->NotImplemented();
+          return;
+        }
+        const Value* fields = Field(call.arguments(), "fields");
+        const std::string mid = Argument(fields, "mid");
+        const std::string probe = bci::ConnectionRequest(mid);
+        const std::string port = Argument(call.arguments(), "port");
+        std::string sale;
+        if (method == "sale") {
+          const Value* print = Field(fields, "printOnPos");
+          const bool* print_on_pos = print ? std::get_if<bool>(print) : nullptr;
+          if (print_on_pos && Argument(fields, "transactionType") == "SALE" &&
+              IntegerArgument(fields, "saleTip") == 0 &&
+              IntegerArgument(fields, "sharesNumber") == 1) {
+            sale = bci::SaleRequest(mid, IntegerArgument(fields, "saleAmount"),
+                Argument(fields, "ticketValue"), *print_on_pos,
+                Argument(fields, "saleType"), Argument(fields, "metadata"));
+          }
+        }
+        if (probe.empty() || (method == "sale" && sale.empty()) ||
+            (method == "probe" && Argument(fields, "transactionType") != "CONNTEST")) {
+          result->Success(Value(BciResult({4, false, "Solicitud BCI inválida.", {}, {}})));
+          return;
+        }
+        if (sale_active_.exchange(true)) {
+          result->Success(Value(BciResult({4, false, "Ya hay una operación POS en curso.", {}, {}})));
+          return;
+        }
+        if (sale_worker_.joinable()) sale_worker_.join();
+        std::shared_ptr<Result> pending(std::move(result));
+        sale_worker_ = std::thread([this, port, probe, sale = std::move(sale), pending]() {
+          auto reply = bci::RunOnCom(port, probe, sale, stopping_);
+          PostUi([this, pending, reply = std::move(reply)]() {
+            sale_active_ = false;
+            pending->Success(Value(BciResult(reply)));
+          });
+        });
+      });
+
   printer_channel_ = std::make_unique<flutter::MethodChannel<Value>>(
       engine->messenger(), "cl.gournet.kiosk/printer", codec);
   printer_channel_->SetMethodCallHandler(
@@ -493,8 +586,23 @@ void WindowsHardwareBridge::RegisterChannels(flutter::FlutterEngine* engine) {
         if (call.method_name() == "setKioskEnabled") {
           const auto* enabled = call.arguments()
               ? std::get_if<bool>(call.arguments()) : nullptr;
-          SetFullscreen(enabled && *enabled);
-          result->Success(Value(true));
+          kiosk_requested_ = enabled && *enabled;
+          SetFullscreen(kiosk_requested_ && kiosk_mode_allowed_);
+          result->Success(Value(kiosk_enabled_));
+        } else if (call.method_name() == "setKioskModeAllowed") {
+          const auto* enabled = call.arguments()
+              ? std::get_if<bool>(call.arguments()) : nullptr;
+          if (!enabled) {
+            result->Error("INVALID_KIOSK_MODE", "Falta el estado del modo kiosco.");
+          } else if (sale_active_) {
+            result->Error("PAYMENT_ACTIVE", "Espera a que termine la operación POS.");
+          } else if (!StoreKioskModeAllowed(*enabled)) {
+            result->Error("KIOSK_MODE_FAILED", "No se pudo guardar el modo kiosco en Windows.");
+          } else {
+            kiosk_mode_allowed_ = *enabled;
+            SetFullscreen(kiosk_requested_ && kiosk_mode_allowed_);
+            result->Success(Value(KioskModeStatus()));
+          }
         } else if (call.method_name() == "setAutoStartEnabled") {
           const auto* enabled = call.arguments()
               ? std::get_if<bool>(call.arguments()) : nullptr;
@@ -509,11 +617,12 @@ void WindowsHardwareBridge::RegisterChannels(flutter::FlutterEngine* engine) {
             result->Error("AUTO_START_FAILED", error.what());
           }
         } else if (call.method_name() == "getKioskStatus") {
-          result->Success(Value(Map{
-              {Value("locked"), Value(kiosk_enabled_)},
-              {Value("deviceOwner"), Value(false)},
-              {Value("lockTaskPermitted"), Value(false)}}));
+          result->Success(Value(KioskModeStatus()));
         } else if (call.method_name() == "exitKiosk") {
+          if (sale_active_) {
+            result->Error("PAYMENT_ACTIVE", "Espera a que termine la operación POS.");
+            return;
+          }
           SetFullscreen(false);
           result->Success(Value(true));
           PostMessageW(window_, kAdminExitMessage, 0, 0);
@@ -521,6 +630,13 @@ void WindowsHardwareBridge::RegisterChannels(flutter::FlutterEngine* engine) {
           result->NotImplemented();
         }
       });
+}
+
+Map WindowsHardwareBridge::KioskModeStatus() const {
+  return {{Value("locked"), Value(kiosk_enabled_)},
+          {Value("modeAllowed"), Value(kiosk_mode_allowed_)},
+          {Value("deviceOwner"), Value(false)},
+          {Value("lockTaskPermitted"), Value(false)}};
 }
 
 void WindowsHardwareBridge::SetFullscreen(bool enabled) {
